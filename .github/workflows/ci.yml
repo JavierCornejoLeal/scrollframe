@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         # Only PRs move macOS out of the required matrix. Release calls inherit push.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        os: &required-os ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
         node: [22]
         include:
           - { os: ubuntu-latest, node: 24 }
@@ -95,13 +95,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        os: *required-os
+        node: [22]
         include:
           - { os: ubuntu-latest, node: 20 }
-          - { os: ubuntu-latest, node: 22 }
           - { os: ubuntu-latest, node: 24 }
-          - { os: macos-latest, node: 22 }
-          - { os: windows-latest, node: 22 }
-    steps:
+    steps: &cli-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -113,6 +112,18 @@ jobs:
       - run: node e2e/scripts/prepare.mjs --tarballs "${{ runner.temp }}/tarballs" --work "${{ runner.temp }}/e2e"
       - run: npm run test:cli
         working-directory: ${{ runner.temp }}/e2e
+
+  # Exercise the same packed CLI without making PRs wait for a macOS runner.
+  cli-macos-pr:
+    if: github.event_name == 'pull_request'
+    name: cli e2e (macOS ARM64, node 22, advisory)
+    needs: package
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        node: [22]
+    steps: *cli-steps
 
   # npm 12+ blocks dependency install scripts by default, so ffmpeg-static ships no binary.
   # Proves the CLI explains it and that both documented fixes work. No ffmpeg on PATH.
