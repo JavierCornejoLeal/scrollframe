@@ -286,7 +286,9 @@ Every pull request and push to `main` runs:
 | `cli e2e` | The tarballs install with plain npm on Linux (Node 20/22/24), macOS and Windows, and the CLI turns a synthetic ffmpeg video into a valid sequence |
 | `cli e2e (npm 12, …)` | With install scripts blocked and no ffmpeg on PATH, the CLI explains the missing binary, and both documented fixes work |
 | `browser e2e` | A React app built from the tarballs scrubs the right frame for each scroll position in Chromium, Firefox and WebKit, loads only the set for the viewport, loads late, retries failed frames, respects reduced motion and causes no layout shift |
-| `CI passed` | Green only when all of the above are; it is the required check on `main` |
+| `CI passed` | Required check on `main`. Every job above must pass except the advisory macOS unit job on pull requests. |
+
+On pull requests, `CI passed` does not wait for the macOS ARM64 unit job. Its result stays visible and a failure can still mark the overall workflow red. The macOS CLI test remains required. On pushes to `main` and during release verification, macOS unit tests are required too.
 
 The `scroll-demo-video` artifact of each run is a recording of the scroll through the test sequence.
 

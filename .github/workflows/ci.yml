@@ -25,12 +25,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Only PRs move macOS out of the required matrix. Release calls inherit push.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        node: [22]
         include:
-          - { os: ubuntu-latest, node: 22 }
           - { os: ubuntu-latest, node: 24 }
-          - { os: macos-latest, node: 22 }
-          - { os: windows-latest, node: 22 }
-    steps:
+    steps: &unit-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -40,6 +40,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+
+  # Keep failures visible, but don't make CI passed wait for this PR runner.
+  unit-macos-pr:
+    if: github.event_name == 'pull_request'
+    name: unit (macOS ARM64, node 22, advisory)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        node: [22]
+    steps: *unit-steps
 
   # Packs the tarballs exactly as `npm publish` would and lints what users will receive.
   package:
@@ -171,7 +182,7 @@ jobs:
             e2e-work/test-results
           retention-days: 14
 
-  # The single required check for `main`: green only when every job above passed.
+  # The single required check for `main`: green only when every required dependency passed.
   ci-passed:
     name: CI passed
     if: always()
