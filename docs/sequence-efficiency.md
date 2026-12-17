@@ -30,7 +30,14 @@ It fails when:
 - fewer than 24 distinct frames reach the screen in either direction, or a sweep does not settle on the first or last frame;
 - live bitmaps ever exceed 16 frames (the 24-frame window ignoring the hint fails), or any bitmap stays open after `destroy()`.
 
-The measurements and timings are attached to the Playwright report as `performance-benchmark.json`. Elapsed times include polling and are diagnostics only. Visible counts depend on runner speed; the 24-change floor catches severe stalls, not the relative 90% acceptance criterion below. Use the paired reference run for that comparison. To run it alone in a prepared fixture:
+A second, separate test repeats the sweep on a simulated slow link: every frame response waits 100 ms, then its bytes share one 5 Mbps budget with all other frame responses. It starts the sweep two seconds after start-up on real time, while the startup batch is still downloading, and fails when:
+
+- a frame response arrives in under 100 ms or frames arrive at more than 5 Mbps in total, as measured by the browser's resource timing (so a throttle that silently stopped working fails);
+- the startup share or more had already arrived when the sweep started, or no frame had;
+- fewer than 24 distinct frames reach the screen in either direction, or a sweep does not settle on the first or last frame within 60 seconds;
+- a frame is downloaded twice, live bitmaps exceed 16 frames, or any bitmap stays open after `destroy()`.
+
+The measurements and timings are attached to the Playwright report as `performance-benchmark.json` and `performance-slow-network.json`. Elapsed times include polling and are diagnostics only. Visible counts depend on runner speed; the 24-change floor catches severe stalls in both tests, not the relative 90% acceptance criterion below. Neither test compares one run against another; use the manual paired reference run above for that comparison. To run it alone in a prepared fixture:
 
 ```sh
 npx playwright test tests/performance.spec.mjs --project=chromium

@@ -1,7 +1,7 @@
 // Regression benchmark for progressive loading and the adaptive decode window (Chromium bitmap path).
 // It drives the published @scrollframe/core on a self-contained page with synthetic WebP frames and
-// measures transfers, retained pixels and visible changes per sweep. The change count depends on
-// runner speed; elapsed times are attached only as diagnostics.
+// measures transfers, retained pixels and visible changes per sweep, on the local route and on a
+// simulated slow link. The change count depends on runner speed; elapsed times are diagnostics only.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
@@ -22,6 +22,8 @@ const BUDGET = {
   /** Distinct frames that must reach the screen in each direction of a 1.5 s sweep. */
   minChanges: 24,
 };
+/** Slow scenario: one 5 Mbps link shared by every frame response, 100 ms latency each, sweep at 2 s. */
+const SLOW = { bitsPerSecond: 5_000_000, latencyMs: 100, sweepAfterMs: 2_000 };
 const FRAME_RE = /\/__bench\/sequence\/desktop\/frame-(\d{4})\.webp$/;
 const CORE = readFileSync(fileURLToPath(import.meta.resolve("@scrollframe/core")), "utf8");
 
@@ -128,22 +130,27 @@ async function generateFrames(page) {
   return encoded.map((frame) => Buffer.from(frame.data, "base64"));
 }
 
+let cachedFrames;
+
+/** Every response waits the latency, then its bytes take turns on one link at the aggregate rate. */
+function slowLink({ bitsPerSecond, latencyMs }) {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+  let freeAt = 0;
+  return async (bytes) => {
+    await sleep(latencyMs);
+    freeAt = Math.max(performance.now(), freeAt) + (bytes * 8 * 1000) / bitsPerSecond;
+    await sleep(freeAt - performance.now());
+  };
+}
+
 test.use({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1 });
 
-test("progressive loading and the decode window stay within budget (1280x720, 1 GB hint)", async ({ page, browserName }, testInfo) => {
-  test.skip(browserName !== "chromium", "measures Chromium's ImageBitmap decode path");
-  test.setTimeout(180_000);
-  const timings = {};
-  const mark = (name, since) => (timings[name] = Date.now() - since);
-
-  let t = Date.now();
-  const frames = await generateFrames(page);
-  mark("generateMs", t);
+/** Serves the page, the core and the frames (through `deliver` when given) and counts bitmaps. */
+async function serve(page, frames, deliver) {
   const totalBytes = frames.reduce((sum, frame) => sum + frame.length, 0);
-
   const requests = [];
   let finished = 0;
-  await page.route("**/__bench/**", (route) => {
+  await page.route("**/__bench/**", async (route) => {
     const { pathname } = new URL(route.request().url());
     if (pathname === "/__bench/") return route.fulfill({ contentType: "text/html", body: PAGE });
     if (pathname === "/__bench/core.js") return route.fulfill({ contentType: "text/javascript", body: CORE });
@@ -151,12 +158,14 @@ test("progressive loading and the decode window stay within budget (1280x720, 1 
     if (!match) return route.fulfill({ status: 404 });
     const index = Number(match[1]);
     requests.push({ index, bytes: frames[index].length });
-    return route.fulfill({ contentType: "image/webp", body: frames[index] });
+    if (deliver) await deliver(frames[index].length);
+    return route.fulfill({ contentType: "image/webp", body: frames[index] }).catch(() => {}); // page closed
   });
   page.on("requestfinished", (request) => FRAME_RE.test(new URL(request.url()).pathname) && finished++);
 
   // Memory hint and bitmap accounting (width x height x 4 from creation until close), before any script.
   await page.addInitScript((memory) => {
+    performance.setResourceTimingBufferSize(1_000);
     Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => memory });
     const stats = (window.__bitmaps = { live: 0, peak: 0, created: 0, closed: 0 });
     const open = new Set();
@@ -194,6 +203,19 @@ test("progressive loading and the decode window stay within budget (1280x720, 1 
     const bytes = requests.reduce((sum, r) => sum + r.bytes, 0);
     return { requests: requests.length, unique: unique.size, bytes, byteShare: +(bytes / totalBytes).toFixed(3) };
   };
+  return { totalBytes, requests, settle, phase, pending: () => requests.length - finished };
+}
+
+test("progressive loading and the decode window stay within budget (1280x720, 1 GB hint)", async ({ page, browserName }, testInfo) => {
+  test.skip(browserName !== "chromium", "measures Chromium's ImageBitmap decode path");
+  test.setTimeout(180_000);
+  const timings = {};
+  const mark = (name, since) => (timings[name] = Date.now() - since);
+
+  let t = Date.now();
+  const frames = (cachedFrames ??= await generateFrames(page));
+  mark("generateMs", t);
+  const { totalBytes, settle, phase } = await serve(page, frames);
 
   // The clock is paused before the engine starts, so the 2.5 s refinement only runs when told to.
   await page.clock.install({ time: new Date("2025-01-01T00:00:00Z") });
@@ -258,6 +280,72 @@ test("progressive loading and the decode window stay within budget (1280x720, 1 
   expect(changes.backwardFrames).toBeGreaterThanOrEqual(BUDGET.minChanges);
   // The adaptive decode window: bounded peak, every bitmap closed by teardown.
   expect(bitmaps.created).toBeGreaterThan(0);
+  expect(bitmaps.peak).toBeLessThanOrEqual(BUDGET.peakBitmaps * FRAME_BYTES);
+  expect(bitmaps.closed).toBe(bitmaps.created);
+});
+
+test("on a slow 5 Mbps link a sweep started mid-download draws and settles (1280x720, 1 GB hint)", async ({ page, browserName }, testInfo) => {
+  test.skip(browserName !== "chromium", "measures Chromium's ImageBitmap decode path");
+  test.setTimeout(180_000);
+  const frames = (cachedFrames ??= await generateFrames(page));
+  const { totalBytes, requests, phase, pending } = await serve(page, frames, slowLink(SLOW));
+  const settled = (frame) => expect.poll(() => page.evaluate(() => window.__bench.shown()), { timeout: 60_000 }).toBe(frame);
+  const timings = {};
+  let t;
+
+  await page.goto("/__bench/");
+  await page.waitForFunction(() => window.__bench);
+  await page.evaluate(() => window.__bench.start());
+  await page.waitForTimeout(SLOW.sweepAfterMs);
+  await settled(0);
+  // The sweep starts on partial coverage, with downloads still in flight, as a visitor would.
+  const atSweep = { ...phase(), finished: requests.length - pending(), pending: pending() };
+  await page.evaluate(() => window.__bench.sample());
+  t = Date.now();
+  await page.evaluate(() => window.__bench.sweep(0, 1, 1500));
+  await settled(FRAMES - 1);
+  timings.forwardSettledMs = Date.now() - t;
+  await page.waitForTimeout(900);
+  t = Date.now();
+  await page.evaluate(() => window.__bench.sweep(1, 0, 1500));
+  await settled(0);
+  timings.reverseSettledMs = Date.now() - t;
+  const changes = await page.evaluate(() => {
+    const { forward, backward, forwardFrames, backwardFrames } = window.__bench.changes;
+    return { forward, backward, forwardFrames: forwardFrames.size, backwardFrames: backwardFrames.size };
+  });
+  // What the browser saw: each frame response from request start to its last byte.
+  const seen = await page.evaluate((source) => performance.getEntriesByType("resource")
+    .filter((entry) => new RegExp(source).test(new URL(entry.name).pathname) && entry.responseEnd > 0)
+    .map((entry) => ({ index: Number(new URL(entry.name).pathname.slice(-9, -5)), start: entry.startTime, end: entry.responseEnd })), FRAME_RE.source);
+  const seenBytes = seen.reduce((sum, entry) => sum + frames[entry.index].length, 0);
+  const spanMs = Math.max(...seen.map((e) => e.end)) - Math.min(...seen.map((e) => e.start));
+  const network = {
+    responses: seen.length,
+    minResponseMs: Math.round(Math.min(...seen.map((e) => e.end - e.start))),
+    mbps: +((seenBytes * 8) / spanMs / 1000).toFixed(2),
+  };
+  const scrolled = phase();
+
+  await page.evaluate(() => window.__bench.destroy());
+  await expect.poll(() => page.evaluate(() => window.__bitmaps.live)).toBe(0);
+  const bitmaps = await page.evaluate(() => window.__bitmaps);
+
+  const report = { profile: SLOW, frames: FRAMES, totalBytes, atSweep, scrolled, network, changes, bitmaps: { ...bitmaps, peakFrames: +(bitmaps.peak / FRAME_BYTES).toFixed(2) }, timings };
+  await testInfo.attach("performance-slow-network.json", { body: JSON.stringify(report, null, 2), contentType: "application/json" });
+  console.log(`slow network benchmark: ${JSON.stringify(report)}`);
+
+  // The throttle took effect: every response paid the latency, the aggregate stayed within 5 Mbps.
+  expect(network.responses).toBeGreaterThan(0);
+  expect(network.minResponseMs).toBeGreaterThanOrEqual(SLOW.latencyMs - 5);
+  expect(network.mbps).toBeLessThanOrEqual((SLOW.bitsPerSecond / 1e6) * 1.02);
+  // The sweep began on partial coverage: under the startup share delivered, nothing waited for the rest.
+  expect(atSweep.finished).toBeGreaterThan(0);
+  expect(atSweep.finished).toBeLessThan(FRAMES * BUDGET.initialShare);
+  expect(scrolled.unique).toBe(requests.length);
+  // Frames still reach the screen in both directions; the endpoints settled above.
+  expect(changes.forwardFrames).toBeGreaterThanOrEqual(BUDGET.minChanges);
+  expect(changes.backwardFrames).toBeGreaterThanOrEqual(BUDGET.minChanges);
   expect(bitmaps.peak).toBeLessThanOrEqual(BUDGET.peakBitmaps * FRAME_BYTES);
   expect(bitmaps.closed).toBe(bitmaps.created);
 });
