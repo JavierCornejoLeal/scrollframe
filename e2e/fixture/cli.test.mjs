@@ -153,3 +153,32 @@ test("Ctrl+C while generating leaves nothing in the output folder", { skip: proc
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// Replacing a sequence with --force: an interrupt keeps the previous one exactly as it was, and still ends the CLI.
+test("Ctrl+C during --force keeps the previous sequence and exits by the signal", { skip: process.platform === "win32", timeout: 90_000 }, async () => {
+  const root = mkdtempSync(join(import.meta.dirname, ".interrupted-"));
+  try {
+    const out = join(root, "seq");
+    const first = cli([VIDEO, "--out", out, "--frames", "20", "--widths", "320,640,960"]);
+    assert.equal(first.code, 0, first.stderr);
+    const listing = () => readdirSync(out, { recursive: true }).sort();
+    const before = listing();
+    const manifest = readFileSync(join(out, "manifest.json"), "utf8");
+
+    const bin = join(import.meta.dirname, "node_modules/@scrollframe/cli/dist/cli.js");
+    const child = spawn(process.execPath, [bin, VIDEO, "--out", out, "--frames", "60", "--force"], { stdio: "ignore" });
+    const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+    while (!readdirSync(out).some((entry) => entry.startsWith(".scrollframe-new-"))) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    child.kill("SIGINT");
+    assert.deepEqual(await exited, { code: null, signal: "SIGINT" });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    assert.deepEqual(listing(), before);
+    assert.equal(readFileSync(join(out, "manifest.json"), "utf8"), manifest);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
@@ -171,22 +171,35 @@ const ADAPTIVE_SOURCE_WIDTH = 3840;
 
 const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
-/** A `finally` does not run on a signal: this removes what was half-done, then lets the signal act. */
-function cleanUpOnInterrupt(staging: string, child: () => ChildProcess | null): () => void {
+interface Interruption {
+  /** The signal received, once one arrives. */
+  readonly signal: NodeJS.Signals | null;
+  /** Stops listening: a later signal then acts at once. */
+  stop(): void;
+}
+
+/**
+ * A signal only stops ffmpeg and records itself. Removing staging right away would race the frames
+ * still being encoded on other threads, which can write into it afterwards; the caller removes it
+ * once nothing writes any more, then re-raises the signal. A second signal acts at once.
+ */
+function watchInterrupts(child: () => ChildProcess | null): Interruption {
+  let received: NodeJS.Signals | null = null;
   const stop = () => {
     for (const signal of INTERRUPTS) process.off(signal, interrupt);
   };
   const interrupt = (signal: NodeJS.Signals) => {
     stop();
+    received = signal;
     child()?.kill();
-    try {
-      rmSync(staging, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-    } finally {
-      process.kill(process.pid, signal);
-    }
   };
   for (const signal of INTERRUPTS) process.on(signal, interrupt);
-  return stop;
+  return {
+    get signal() {
+      return received;
+    },
+    stop,
+  };
 }
 
 /** Splits ffmpeg's stream of PPM images: each is `P6 <width> <height> 255` and then its RGB bytes. */
@@ -253,7 +266,7 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
   // Everything is written here first, so a failure never leaves a half-replaced sequence.
   const staging = await mkdtemp(join(options.out, ".scrollframe-new-"));
   let extracting: ChildProcess | null = null;
-  const stopCleanUp = cleanUpOnInterrupt(staging, () => extracting);
+  const interruption = watchInterrupts(() => extracting);
 
   try {
     const adaptive = options.auto?.sets === true;
@@ -277,6 +290,7 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
       { stdio: ["ignore", "pipe", "pipe"] },
     );
     extracting = child;
+    if (interruption.signal) child.kill();
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
     const exited = new Promise<number>((resolve) => {
@@ -336,13 +350,14 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
           .finally(() => working.delete(work));
         working.add(work);
         if (working.size >= parallel) await Promise.race(working);
-        if (failure) break;
+        if (failure || interruption.signal) break;
         if (frames > 300 && count < frames && count % Math.ceil(frames / 4) === 0) log(`  ${count} of ${frames} frames...`);
       }
     } finally {
       await Promise.all(working); // nothing may still write into staging when it is removed
-      if (failure) child.kill();
+      if (failure || interruption.signal) child.kill();
     }
+    if (interruption.signal) throw new Error(`Interrupted by ${interruption.signal}.`);
     if (failure) throw failure;
     if ((await exited) !== 0) throw new Error(`ffmpeg failed:\n${stderr}`);
     if (count < 2) throw new UsageError("The video produced fewer than 2 frames.");
@@ -357,11 +372,17 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
       ...(options.auto ? { scrollLength: scrollLengthFor(duration) } : {}),
     };
     await writeFile(join(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-    stopCleanUp(); // the swap restores on its own, and needs staging until it ends
+    interruption.stop(); // the swap restores on its own, and needs staging until it ends
+    if (interruption.signal) throw new Error(`Interrupted by ${interruption.signal}.`);
     await swapIntoPlace(options.out, staging, previous);
     return { manifest, manifestPath: join(options.out, "manifest.json"), bytesBySet };
   } finally {
-    stopCleanUp();
-    await rm(staging, { recursive: true, force: true });
+    interruption.stop();
+    try {
+      await rm(staging, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    } finally {
+      // Only now, with nothing half-done left: the signal ends the process as it would have.
+      if (interruption.signal) process.kill(process.pid, interruption.signal);
+    }
   }
 }
