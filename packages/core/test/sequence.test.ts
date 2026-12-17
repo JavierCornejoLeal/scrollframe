@@ -989,3 +989,149 @@ describe("off-thread decoding in Chromium", () => {
     }
   });
 });
+
+describe("decoded memory", () => {
+  /** 1296x2160 (11.2 MB decoded) below 768 px, 3840x2160 (33.2 MB) above. */
+  const tall = (frameCount = 60) =>
+    parseManifest({
+      ...manifest,
+      frameCount,
+      padding: 4,
+      sets: [
+        { name: "mobile", maxViewportWidth: 767, width: 1296, height: 2160, dir: "m" },
+        { name: "desktop", maxViewportWidth: null, width: 3840, height: 2160, dir: "d" },
+      ],
+    });
+  const index = (url: string) => Number(/f-(\d+)/.exec(url)![1]);
+  type Bitmap = { index: number; set: string; ahead: number; closed: boolean; close(): void };
+  let bitmaps: Bitmap[];
+  let peak: number;
+  let target: number;
+  let allow: (frame: number) => boolean;
+  const open = () => bitmaps.filter((bitmap) => !bitmap.closed);
+  const drawn = () => drawImage.mock.calls.at(-1)![0] as Bitmap;
+  const device = (deviceMemory?: unknown) =>
+    vi.stubGlobal("navigator", { userAgentData: { brands: [{ brand: "Chromium", version: "142" }] }, deviceMemory });
+
+  beforeEach(() => {
+    bitmaps = [];
+    peak = 0;
+    target = -1;
+    allow = () => true;
+    device(undefined);
+    vi.stubGlobal("fetch", async (url: string) =>
+      allow(index(url)) ? { ok: true, blob: async () => ({ url }) } : { ok: false, status: 404 },
+    );
+    vi.stubGlobal("createImageBitmap", async (blob: { url: string }) => {
+      const frame = index(blob.url);
+      const bitmap: Bitmap = { index: frame, set: blob.url.split("/")[2]!, ahead: frame - target, closed: false, close() { this.closed = true; } };
+      bitmaps.push(bitmap);
+      peak = Math.max(peak, open().length);
+      return bitmap;
+    });
+  });
+
+  function start(extra: Partial<ScrollSequenceOptions> = {}) {
+    const { engine } = create({ manifest: tall(), onProgress: (_progress, frame) => (target = frame), ...extra });
+    engine.start();
+    FakeObserver.instances[0]!.intersect();
+    return engine;
+  }
+  async function settle(times = 60) {
+    for (let i = 0; i < times; i++) {
+      flushFrames();
+      await tick();
+    }
+  }
+  function scrollTo(progress: number) {
+    rect.top = -2000 * progress;
+    window.dispatchEvent(new Event("scroll"));
+  }
+
+  it.each([
+    [undefined, 14],
+    [8, 14],
+    [0, 14],
+    ["unknown", 14],
+    [2, 7],
+    [0.5, 6],
+  ])("with deviceMemory %s keeps %i decoded 1296x2160 frames and frees the rest", async (memory, limit) => {
+    device(memory);
+    const engine = start();
+    await settle();
+    for (let step = 1; step <= 10; step++) {
+      scrollTo(step / 10);
+      await settle(10);
+      expect(open().length).toBeLessThanOrEqual(limit);
+    }
+    await settle();
+    expect(open().length).toBe(limit);
+    expect(peak).toBeLessThanOrEqual(limit + 4); // four decodes in flight at most
+    expect(drawn().index).toBe(target); // the exact frame, not a neighbour
+    expect(drawn().closed).toBe(false);
+    engine.destroy();
+    expect(open()).toEqual([]);
+  });
+
+  it("decodes a shorter lookahead at rest than while the scroll moves", async () => {
+    start({ smoothing: 0 });
+    await settle();
+    const before = bitmaps.length;
+    scrollTo(0.5); // jumps there: no speed
+    await settle();
+    const resting = bitmaps.slice(before);
+    expect(resting.length).toBeGreaterThan(0);
+    expect(resting.every(({ ahead }) => ahead >= -3 && ahead <= 5)).toBe(true);
+    expect(drawn().index).toBe(target);
+  });
+
+  it("looks further ahead while the scroll moves", async () => {
+    start({ smoothing: 80 });
+    await settle();
+    const before = bitmaps.length;
+    scrollTo(1);
+    await settle(80);
+    expect(bitmaps.slice(before).some(({ ahead }) => ahead > 5)).toBe(true);
+    expect(open().length).toBeLessThanOrEqual(14);
+    expect(drawn().index).toBe(59);
+  });
+
+  it("frees every bitmap of the old frame set and keeps fewer of a larger one", async () => {
+    start();
+    await settle();
+    scrollTo(0.3);
+    await settle();
+    expect(open().length).toBeGreaterThan(6);
+    setViewport(1440);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect(bitmaps.filter(({ set }) => set === "m").every(({ closed }) => closed)).toBe(true);
+    scrollTo(0.6);
+    await settle();
+    expect(open().every(({ set }) => set === "d")).toBe(true);
+    expect(open().length).toBeLessThanOrEqual(6); // 160 MB / 33.2 MB, but never under 6
+    expect(drawn()).toMatchObject({ set: "d", index: target });
+  });
+
+  it("keeps far neighbours of a sparse sequence through reversals instead of decoding them again", async () => {
+    device(0.5); // at most 6 decoded
+    allow = (frame) => frame < 8 || frame >= 52; // nothing between 8 and 51 arrives
+    start();
+    await settle();
+    for (const progress of [0.5, 0.2, 0.8, 0.5]) {
+      scrollTo(progress); // rapid: one animation frame each
+      flushFrames();
+      await tick();
+    }
+    await settle();
+    const decodes = bitmaps.length;
+    for (let i = 0; i < 20; i++) {
+      window.dispatchEvent(new Event("scroll"));
+      await settle(5);
+    }
+    expect(bitmaps.length).toBe(decodes); // no decode-and-evict loop
+    expect(open().length).toBeLessThanOrEqual(6);
+    expect(open().map(({ index }) => index)).toEqual(expect.arrayContaining([7, 52]));
+    expect(drawn().index).toBe(52); // the nearest that arrived, at 22 from frame 30
+  });
+});

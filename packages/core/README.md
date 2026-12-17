@@ -11,3 +11,11 @@ When the section approaches the viewport, the engine starts fetching frames:
 - **Over 300 frames:** fetch a coarse pass and frames near the current position.
 
 This changes when images load, not their resolution or compression.
+
+## Decoded frames
+
+The engine estimates decoded pixels at width × height × 4 bytes per frame and targets 160 MB per sequence. If `navigator.deviceMemory` reports less than 4 GB, the target scales down proportionally. Without that hint the default applies. At 1296×2160, the engine retains up to 14 frames by default or 7 with a 2 GB hint.
+
+This is not a hard RAM cap. The retention limit ranges from 6 to 24 frames, so six 3840×2160 frames alone can take about 199 MB. Up to four additional frames can be decoding, and browser caches are separate.
+
+At rest the window covers up to six positions starting at the current frame. As scroll speed increases, it can cover up to ten positions starting at the predicted frame. It also looks up to three frames behind for reversals, within the retention limit. The frame on screen and the frames the window asks for are never evicted, even when the nearest downloaded frame is far away, so frames are not decoded again in a loop. Changing frame set frees every decoded frame of the old set. Drawn frames are the same images, at the same quality.
