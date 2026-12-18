@@ -994,6 +994,9 @@ describe("off-thread decoding in Chromium", () => {
   });
 });
 
+// Hundreds of simulated animation frames: slow CI runners need more than the 5 s default.
+const SIMULATION_TIMEOUT_MS = 30_000;
+
 describe("decoded memory", () => {
   /** 1296x2160 (11.2 MB decoded) below 768 px, 3840x2160 (33.2 MB) above. */
   const tall = (frameCount = 60) =>
@@ -1096,7 +1099,7 @@ describe("decoded memory", () => {
    * Bitmaps are held until `complete()`, which finishes all of them at once after exactly DECODE_MS,
    * so the engine's decode cost stays DECODE_MS. Records each decode with the frame on screen then.
    */
-  function holdDecodes() {
+  function holdDecodes(cost = DECODE_MS) {
     let clock = 0;
     const held: (() => void)[] = [];
     const requests: { index: number; ahead: number }[] = [];
@@ -1108,7 +1111,7 @@ describe("decoded memory", () => {
       return new Promise((resolve) => held.push(() => resolve(make(blob))));
     });
     const complete = async () => {
-      clock += DECODE_MS;
+      clock += cost;
       for (const finish of held.splice(0)) finish();
       await tick();
     };
@@ -1163,6 +1166,7 @@ describe("decoded memory", () => {
         await complete();
         flushFrames();
       }
+      console.log("J", to, drawImage.mock.calls.slice(first).map(([b]) => (b as Bitmap).index).join(","));
       const indices = drawImage.mock.calls.slice(first).map(([bitmap]) => (bitmap as Bitmap).index);
       return { distinct: new Set(indices).size, end: drawn().index };
     }
@@ -1174,6 +1178,105 @@ describe("decoded memory", () => {
     expect(forward.end).toBe(59);
     expect(reverse.end).toBe(0);
   });
+
+  it("on a fast sweep with warm decodes, shows the engine's frame as often going back as forward", async () => {
+    const { complete } = holdDecodes(5); // decoded well within one animation frame
+    start({ manifest: tall(300), smoothing: 80 });
+    scrollTo(0.01); // scrolled: every frame downloads
+    for (let i = 0; i < 120; i++) {
+      await complete();
+      flushFrames();
+    }
+    async function sweep(from: number, to: number) {
+      const shown: boolean[] = [];
+      let previous = target;
+      for (let k = 1; k <= 60; k++) {
+        scrollTo(from + ((to - from) * Math.min(k, 30)) / 30); // 10 frames per animation frame, then rests
+        flushFrames();
+        if (Math.abs(target - previous) >= 5) shown.push(drawn().index === target);
+        previous = target;
+        await complete();
+      }
+      for (let i = 0; i < 60; i++) {
+        await complete();
+        flushFrames();
+      }
+      return { fast: shown.length, onFrame: shown.filter(Boolean).length / shown.length };
+    }
+    const forward = await sweep(0.01, 1);
+    const reverse = await sweep(1, 0);
+    expect(forward.fast).toBeGreaterThanOrEqual(20);
+    expect(reverse.fast).toBeGreaterThanOrEqual(20);
+    expect(forward.onFrame).toBeGreaterThanOrEqual(0.9);
+    expect(reverse.onFrame).toBeGreaterThanOrEqual(0.9);
+    expect(open().length).toBeLessThanOrEqual(14);
+    expect(drawn().index).toBe(0);
+  }, SIMULATION_TIMEOUT_MS);
+
+  it("on a fast sweep with slow decodes, decodes the engine's frame when it is not on screen", async () => {
+    const { requests, complete } = holdDecodes(); // slower than the frames the scroll moves
+    start({ manifest: tall(300), smoothing: 80 });
+    scrollTo(0.01); // scrolled: every frame downloads
+    for (let i = 0; i < 120; i++) {
+      await complete();
+      flushFrames();
+    }
+    const asked = new Set(requests.map(({ index }) => index));
+    const missed: number[] = []; // engine frames not on screen and not asked for in that render
+    for (const [from, to] of [[0.01, 1], [1, 0]] as const) {
+      for (let k = 1; k <= 30; k++) {
+        const before = requests.length;
+        scrollTo(from + ((to - from) * k) / 30); // 10 frames per animation frame
+        flushFrames();
+        const fresh = requests.slice(before).map(({ index }) => index);
+        if (drawn().index !== target && !asked.has(target) && !fresh.includes(target)) missed.push(target);
+        for (const index of fresh) asked.add(index);
+        await complete();
+      }
+      for (let i = 0; i < 60; i++) {
+        await complete();
+        flushFrames();
+      }
+      for (const { index } of requests) asked.add(index);
+    }
+    expect(missed).toEqual([]);
+    expect(drawn().index).toBe(0);
+  }, SIMULATION_TIMEOUT_MS);
+
+  it.each([5, 20])(
+    "with %i ms decodes, never draws past the engine's frame on the way to a jump, so it never goes back, and lands on it",
+    async (cost) => {
+      const { complete } = holdDecodes(cost);
+      start({ manifest: tall(300), smoothing: 80 });
+      scrollTo(0.01); // scrolled: every frame downloads
+      for (let i = 0; i < 120; i++) {
+        await complete();
+        flushFrames();
+      }
+      for (const to of [0.6, 0.1, 0.9, 0.4, 0.45, 0.35]) {
+        const from = target;
+        const sign = Math.sign(Math.round(to * 299) - from);
+        const past: number[] = []; // how far each draw on the way is past the engine's frame
+        const shown: number[] = [];
+        scrollTo(to);
+        for (let k = 1; k <= 90; k++) {
+          const before = drawImage.mock.calls.length;
+          flushFrames();
+          if (drawImage.mock.calls.length > before && target !== Math.round(to * 299)) {
+            past.push((drawn().index - target) * sign);
+          }
+          if (drawImage.mock.calls.length > before) shown.push(drawn().index);
+          if (k % 3 === 0) await complete(); // bitmaps land three animation frames late
+          else await tick();
+        }
+        expect(Math.max(0, ...past)).toBe(0);
+        expect(shown).toEqual([...shown].sort((a, b) => (a - b) * sign));
+        expect(target).toBe(Math.round(to * 299));
+        expect(drawn().index).toBe(target);
+      }
+    },
+    SIMULATION_TIMEOUT_MS,
+  );
 
   it("frees every bitmap of the old frame set and keeps fewer of a larger one", async () => {
     start();

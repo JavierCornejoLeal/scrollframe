@@ -45,23 +45,29 @@ The measurements and timings are attached to the Playwright report as `performan
 npx playwright test tests/performance.spec.mjs --project=chromium
 ```
 
-## Two-minute sequence (Chromium)
+## Two-minute sequence (all browsers)
 
-In the same prepared fixture, run three samples sequentially to avoid competing for CPU:
+In the same prepared fixture, run three samples sequentially to avoid competing for CPU. It runs in the `chromium`, `firefox` and `webkit` projects; pick one with `--project`:
 
 ```sh
 npx playwright test tests/performance-long.spec.mjs --project=chromium --repeat-each=3 --workers=1
 ```
 
-The test generates 120 seconds of `testsrc2` at 10 fps (1,200 distinct 640×360 WebPs, quality 70). It drives the packaged core at 1280×720, DPR 1, without network throttling. Two seconds of scrolling traverse the entire sequence, first forward and then backward. Five jumps target frames 900, 150, 1100, 600 and 37. This tests long-sequence scheduling, not real-world video compression or two minutes of playback.
+The test generates 120 seconds of `testsrc2` at 10 fps (1,200 distinct 640×360 WebPs, quality 70). It drives the packaged core at 1280×720, DPR 1, without network throttling. A loopback HTTP server serves the frames with `Content-Length` and `Cache-Control: no-store`. Intercepted Playwright responses can hide `encodedBodySize` in WebKit and cause artificial refetches. Two seconds of scrolling traverse the entire sequence, first forward and then backward. Five jumps target frames 900, 150, 1100, 600 and 37. This tests long-sequence scheduling, not real-world video compression or two minutes of playback.
 
-Read `performance-long.json` in the Playwright report. Each phase records:
+Read `performance-long.json` in the Playwright report. Each animation frame produces one sample, taken first in the frame: the frame on the canvas (read from a binary marker painted into every frame), the frame the engine asks for (its last `onProgress`), the frame the scroll position implies now (from `scrollY`) and the time. `settleMs` ends when the recorded canvas and the engine agree on the endpoint. Seeing the final image early as a fallback does not count as arrival. Each phase records:
 
-- **Frame changes:** a binary marker in the canvas identifies the frame sampled on each animation callback. `frameChangeMs` includes input to first change and gaps between changes through the target. `jankOver50Ms` counts intervals longer than 50 ms. Compare with `rafMs` and `rafOver50Ms` to distinguish a repeated image from a delayed browser callback. These are instrumented canvas samples, not physical display timestamps. Readback itself adds overhead.
-- **Memory:** `peakLiveBytes` estimates open decoded bitmaps (width × height × 4), not heap, GPU or process memory. `decoded` includes repeated decodes. Teardown must release every bitmap.
+- **On target:** `framesOnTarget` is the share of samples where the canvas shows the frame the engine asks for. `offTarget` counts the mismatches (including frames ahead of the target, not necessarily stalls), how many frames away they are (`framesAway`) and the longest consecutive stretch in milliseconds (`longestMs`).
+- **Easing lag:** `easingLag.frames` is how far the engine trails the scroll position; `framesAtRender` compares it with the scroll position it rendered against, which removes the one-frame order of the scroll driver. `easingLag.ms` is how long ago the scroll passed the frame the engine asks for. The engine eases on purpose (80 ms by default), so this lag is design, not a stall.
+- **Frame changes:** `frameChangeMs` covers input to first change and the gaps between changes through the target. Each gap is split: a **stall** when, at some sample inside it, the engine asked for a frame the canvas did not show (`frameChangeStallMs`, `stallOver50Ms`); otherwise **easing**, because the engine asked for no other frame (`frameChangeEasingMs`, `easingOver50Ms`). The last frames of a jump arrive slowly because of easing, not decoding. Compare with `rafMs` and `rafOver50Ms` to tell a repeated image from a delayed browser callback.
+- **Direction:** `changesAgainstDirection` counts visible changes back against the step's direction (flicker), and `shownNotAskedSamples` counts samples showing a frame outside the range from the starting frame to the furthest frame the engine has asked for. Backward flicker fails the test. The second count is diagnostic: the closest available frame can be ahead of the target.
+- **Overhead:** after the other phases, the forward sweep runs again without canvas readback, checking only its endpoints. `overhead.instrumented` and `overhead.bare` give `rafMs` over the sweep span with and without readback. The bare pass is network-warm, so compare cadence only. A similar median does not prove that readback has no cost.
+- **Memory:** `peakLiveBytes` estimates open decoded bitmaps (width × height × 4), not heap, GPU or process memory. `decoded` includes repeated decodes. Teardown must release every bitmap. `bitmaps` is `null` when the browser uses the image-element path instead of `ImageBitmap`. Memory assertions run in Chromium only.
+
+Limit: a page cannot observe physical display timestamps. A sample is the canvas content the compositor receives for a frame, read in the next animation frame. A compositor or display delay after that point is not measured.
 - **Transfer:** `requestedBytes` and `deliveredBytes` count compressed frame bodies requested and completed during each phase, including time for downloads to settle. They exclude HTTP overhead. Revisiting a frame downloads it again only after it was let go: frames within 600 of the position and the coarse pass are always kept, and up to 64 MB of further compressed frames (scaled down below 4 GB of device memory), nearest first.
 
-Compare runs on the same host. Timing distributions are diagnostic, not CI limits. The test checks target frames, minimum visible changes, bounded bitmap memory, request invariants and cleanup.
+Compare runs on the same host. Timing distributions are diagnostic, not CI limits. The test checks target frames, minimum visible changes, no backward flicker, bounded bitmap memory (Chromium), request invariants and cleanup.
 
 ## Acceptance criteria
 

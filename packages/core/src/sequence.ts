@@ -193,7 +193,7 @@ export class ScrollSequence {
   private failed = new Set<number>();
   private decoded = new Map<number, Frame>();
   private decoding = new Set<number>();
-  /** Frames the decode window last asked for, kept even when far (a sparse sequence). */
+  /** Frames the decode window last asked for, even far ones (sparse). */
   private wanted = new Set<number>();
   private decodeCost = FIRST_DECODE_COST;
   private generation = 0;
@@ -203,6 +203,8 @@ export class ScrollSequence {
   /** Where the sequence is (0..1), easing towards the scroll. null until the first render. */
   private position: number | null = null;
   private renderedAt = 0;
+  /** Frames the target last moved. */
+  private moved = 0;
   private target = 0;
   private direction = 1;
   /** Frames per millisecond. */
@@ -216,11 +218,11 @@ export class ScrollSequence {
   /** The section has been near the viewport at least once, so frames are wanted. */
   private near = false;
   private retries = 0;
-  /** The frame a short sequence stood at when its downloads were planned; null when not bounded. */
+  /** Where a short sequence stood when its downloads were planned; null if unbounded. */
   private startedAt: number | null = null;
   /** The scroll has moved from `startedAt`, so a short sequence downloads every frame. */
   private scrolled = false;
-  /** A short sequence has been near long enough to download every REFINED_STRIDE-th frame. */
+  /** Near long enough to download every REFINED_STRIDE-th frame. */
   private refined = false;
   private refineTimer: ReturnType<typeof setTimeout> | undefined;
   /** A short sequence is out of the preload margin: no download starts. */
@@ -400,7 +402,7 @@ export class ScrollSequence {
     this.retryFailed();
   };
 
-  /** One retry at a time: a long sequence keeps starting downloads, and each batch would ask for one. */
+  /** One retry at a time, though a long sequence keeps starting downloads. */
   private scheduleRetry(): void {
     const delay = RETRY_DELAYS_MS[this.retries];
     if (delay === undefined || this.destroyed || this.paused || this.retryTimer !== undefined) return;
@@ -438,6 +440,7 @@ export class ScrollSequence {
 
     const target = frameIndexFromProgress(this.position, manifest.frameCount);
     const moved = target - this.target;
+    this.moved = moved;
     if (moved !== 0) this.direction = Math.sign(moved);
     this.velocity = settled ? 0 : this.velocity * (1 - VELOCITY_WEIGHT) + (moved / elapsed) * VELOCITY_WEIGHT;
     this.target = target;
@@ -458,6 +461,8 @@ export class ScrollSequence {
     let index = -1;
     let distance = Infinity;
     for (const candidate of this.decoded.keys()) {
+      // On the way, one past the engine's frame would be gone back over once nearer ones decode.
+      if (this.velocity && this.drawnIndex >= 0 && (candidate - this.target) * this.direction > 0) continue;
       const away = Math.abs(candidate - this.target);
       // A tie goes to the earlier frame, as in `nearestLoaded`.
       if (away < distance || (away === distance && candidate < index)) {
@@ -482,8 +487,8 @@ export class ScrollSequence {
   }
 
   /**
-   * Every frame, coarse to fine (of a short sequence, only every 4th or 2nd frame, the last and where it
-   * stands until the scroll moves); of a long sequence only a coarse pass, the rest as the scroll gets near.
+   * Every frame, coarse to fine (short: every 4th or 2nd, the last and where it stands until the scroll
+   * moves); long: a coarse pass, the rest as the scroll gets near.
    */
   private planDownloads(): void {
     const { frameCount } = this.options.manifest;
@@ -595,14 +600,20 @@ export class ScrollSequence {
     const speed = Math.abs(this.velocity);
     let stride = 1;
     while (stride < MAX_STRIDE && speed * this.decodeCost > DECODE_SLOTS * STRIDE_HEADROOM * stride) stride *= 2;
-    const head = this.target + this.velocity * this.decodeCost;
+    let head = this.target + this.velocity * this.decodeCost;
+    // When the scroll moves past what the slots reach before the next render (so decoding beats it), aim them there.
+    if (speed && Math.abs(this.moved) > speed * this.decodeCost + (DECODE_SLOTS - 1) * stride) {
+      head = this.target + this.moved - this.direction;
+      stride = 1;
+    }
     const base = stride === 1 ? Math.round(head) : Math.round(head / stride) * stride;
     // The window, with the frame on screen, fits the limit, so nothing it asks for is evicted.
     const limit = this.decodeLimit;
     const behind = Math.min(DECODE_BEHIND, Math.floor((limit - 1) / REVERSAL_SHARE));
     const ahead = Math.min(limit - 1 - behind, DECODE_AHEAD, IDLE_AHEAD + Math.ceil(speed * LOOKAHEAD_MS));
-    const wanted: number[] = [];
-    for (let k = 0; k < ahead; k++) wanted.push(base + k * stride * this.direction);
+    // While moving, the engine's frame comes first when it is not on screen, counted in the ahead ones.
+    const wanted = speed && this.drawnIndex !== this.target ? [this.target] : [];
+    for (let k = 0; wanted.length < ahead; k++) wanted.push(base + k * stride * this.direction);
     for (let k = 1; k <= behind; k++) wanted.push(this.target - k * this.direction);
 
     const available = (i: number) => this.frames[i] != null;
@@ -618,9 +629,8 @@ export class ScrollSequence {
   }
 
   /**
-   * Decodes a downloaded frame. With <img>, a second element of the same url (served from memory):
-   * dropping it lets go of the pixels while the compressed frame stays. In Chromium, an ImageBitmap
-   * of the fetched Blob, closed explicitly when it leaves the window.
+   * With <img>, a second element of the same url (from memory): dropping it frees the pixels and keeps
+   * the compressed frame. In Chromium, an ImageBitmap of the Blob, closed when it leaves the window.
    */
   private decode(index: number): void {
     this.decoding.add(index);
@@ -672,9 +682,8 @@ export class ScrollSequence {
   }
 
   /**
-   * A long sequence always keeps the coarse pass, the frames within KEEP_DOWNLOADED of the position
-   * and what the decode window uses; of the further ones, the nearest within the DOWNLOADED_BYTES
-   * budget, a frame of unknown size counting as the average of the known ones.
+   * Keeps the coarse pass, frames within KEEP_DOWNLOADED and what the window uses; of the rest, the
+   * nearest within DOWNLOADED_BYTES, an unknown size counting as the known average.
    */
   private trimDownloads(): void {
     if (this.frames.length <= EAGER_FRAMES || Math.abs(this.target - this.trimmedAt) < NEAR_BEHIND) return;
