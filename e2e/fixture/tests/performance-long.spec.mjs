@@ -1,8 +1,14 @@
-// Long-sequence benchmark: two minutes of video (1200 frames) played by the published ScrollSequence
-// (Chromium bitmap path) through a startup, a fast forward sweep, a fast reverse sweep and jumps.
-// Per phase it records when the visible frame really changes (decoded from a marker painted into every
-// frame) apart from the rAF cadence, the decoded-bitmap memory alive at once and the frame bytes moved.
-// Times are reported, not asserted; the assertions are correctness, bounds the engine guarantees and cleanup.
+// Long-sequence benchmark: two minutes of video (1200 frames) played by the published ScrollSequence through a
+// startup, a fast forward sweep, a fast reverse sweep and jumps, in every browser project.
+// On every animation frame it records the frame on the canvas (decoded from a marker painted into every frame),
+// the frame the engine asks for (onProgress), the frame the scroll position implies, and the time. Per phase it
+// reports how often the canvas shows what the engine asks for, how long it does not (decode stalls), how far the
+// engine trails the scroll (easing), and splits the gaps between visible changes into easing and stalls. One extra,
+// uninstrumented forward sweep measures what the per-frame canvas readback costs. Decoded-bitmap memory is
+// reported where the engine decodes ImageBitmaps (Chromium). Times are reported, not asserted; the assertions are
+// correctness, bounds the engine guarantees and cleanup.
+// Limit: a page cannot see when the display physically shows a frame; a sample is the canvas content the
+// compositor receives for the next frame, read at the start of an animation frame.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -17,7 +23,7 @@ const FRAMES = SECONDS * FPS;
 const FRAME_BYTES = WIDTH * HEIGHT * 4;
 /** Scroll distance is (FRAMES - 1) * PX_PER_FRAME, so scrolling to PX_PER_FRAME * i stands exactly on frame i. */
 const PX_PER_FRAME = 3;
-const [SWEEP_MS, JANK_MS] = [2_000, 50];
+const [SWEEP_MS, SLOW_MS] = [2_000, 50];
 const JUMPS = [900, 150, 1100, 600, 37];
 /** Decoded frames kept (MAX_DECODED in core) plus decodes that can resolve together (DECODE_SLOTS). */
 const DECODE_CEILING = 24 + 4;
@@ -29,6 +35,7 @@ const COARSE = [...Array(60).keys()].map((k) => k * Math.ceil(FRAMES / 60)).conc
 const [BAR, BITS] = [40, 11];
 const FRAME_RE = /\/__long\/sequence\/main\/frame-(\d{4})\.webp$/;
 const CORE = readFileSync(fileURLToPath(import.meta.resolve("@scrollframe/core")), "utf8");
+const NO_BITMAPS = "the engine decoded no ImageBitmap in this browser (it draws <img> frames outside Chromium), so decoded memory is not observable from the page";
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>
 body { margin: 0; background: #000 } section { height: calc(100vh + ${(FRAMES - 1) * PX_PER_FRAME}px) } footer { height: 100vh }
@@ -40,12 +47,18 @@ const container = document.querySelector("section");
 const canvas = document.querySelector("canvas");
 const manifest = parseManifest({ version: 1, frameCount: ${FRAMES}, baseUrl: "/__long/sequence", pattern: "frame-{index}.webp",
   padding: 4, poster: "poster.webp", sets: [{ name: "main", maxViewportWidth: null, width: ${WIDTH}, height: ${HEIGHT}, dir: "main" }] });
+// The frame the scroll position implies, as the engine computes it (the section starts at the top of the page).
+const scrolled = () => Math.round(Math.min(Math.max(scrollY / ${(FRAMES - 1) * PX_PER_FRAME}, 0), 1) * ${FRAMES - 1});
 let sequence;
 const bench = (window.__long = {
-  target: null, rafs: [], changes: [], invalid: 0,
+  // target: the engine's frame at its last render; seen: the scroll frame it rendered against.
+  target: null, seen: null, readback: true, rafs: [], samples: [], changes: [], invalid: 0, lastSweep: null,
   start() {
     const t0 = performance.now();
-    sequence = new ScrollSequence({ container, canvas, manifest, onProgress: (_, frame) => (bench.target = frame) }).start();
+    sequence = new ScrollSequence({ container, canvas, manifest, onProgress: (_, frame) => {
+      bench.target = frame;
+      bench.seen = scrolled();
+    } }).start();
     return t0;
   },
   destroy: () => sequence.destroy(),
@@ -59,15 +72,20 @@ const bench = (window.__long = {
     for (let bit = 0; bit < ${BITS}; bit++) if (white(bit + 1)) index |= 1 << bit;
     return index < ${FRAMES} ? index : -1;
   },
-  // Every rAF timestamp, and the timestamps at which the visible frame changed (read once per rAF).
+  // Registered before the engine starts, so it runs first in every animation frame and reads the canvas and the
+  // engine frame as the previous frame left them (what the compositor received). Without readback it only
+  // records the rAF timestamp.
   sample() {
     let last = null;
     const tick = () => {
       const now = performance.now();
       bench.rafs.push(now);
-      const frame = bench.shown();
-      if (frame === -1) bench.invalid++;
-      else if (frame !== null && frame !== last) bench.changes.push({ t: now, frame: (last = frame) });
+      if (bench.readback) {
+        const frame = bench.shown();
+        bench.samples.push({ t: now, shown: frame, engine: bench.target, scroll: scrolled(), seen: bench.seen });
+        if (frame === -1) bench.invalid++;
+        else if (frame !== null && frame !== last) bench.changes.push({ t: now, frame: (last = frame) });
+      }
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -79,7 +97,10 @@ const bench = (window.__long = {
         const t = Math.max(0, Math.min((now - t0) / ms, 1));
         scrollTo(0, Math.round((from + (to - from) * t) * ${PX_PER_FRAME}));
         if (t < 1) requestAnimationFrame(step);
-        else resolve(t0);
+        else {
+          bench.lastSweep = { t0, end: performance.now() };
+          resolve(t0);
+        }
       };
       requestAnimationFrame(step);
     });
@@ -123,12 +144,70 @@ const dist = (values) => {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted.length ? { count: sorted.length, p50: percentile(sorted, 50), p95: percentile(sorted, 95), max: round(sorted.at(-1)) } : { count: 0 };
 };
+const share = (part, whole) => (whole ? +(part / whole).toFixed(3) : null);
+
+/**
+ * Reads one step's samples (rAF-ordered, from its input to the endpoint change) against what the engine and the
+ * scroll asked for. `from` is the frame on screen before the input, `endpoint` the frame it must end on.
+ */
+function analyseStep(samples, { t0, from, endpoint }) {
+  const direction = from === null ? 0 : Math.sign(endpoint - from);
+  const drawn = samples.filter((s) => s.shown !== null && s.shown !== -1);
+  const onTarget = drawn.filter((s) => s.shown === s.engine).length;
+  const off = drawn.filter((s) => s.engine !== null && s.shown !== s.engine);
+  // Longest stretch the canvas shows another frame than the engine asks for, until a sample shows it again.
+  let [runStart, longestOffMs] = [null, 0];
+  for (const s of samples) {
+    const isOff = s.shown !== null && s.shown !== -1 && s.engine !== null && s.shown !== s.engine;
+    if (isOff && runStart === null) runStart = s.t;
+    if (!isOff && runStart !== null) [longestOffMs, runStart] = [Math.max(longestOffMs, s.t - runStart), null];
+  }
+  if (runStart !== null) longestOffMs = Math.max(longestOffMs, samples.at(-1).t - runStart);
+  // Frames the engine never asked for in this step: outside [from, furthest engine frame so far] in its direction.
+  let [low, high, unasked] = [from ?? Infinity, from ?? -Infinity, 0];
+  for (const s of samples) {
+    if (s.engine !== null) [low, high] = [Math.min(low, s.engine), Math.max(high, s.engine)];
+    if (s.shown !== null && s.shown !== -1 && (s.shown < low || s.shown > high)) unasked++;
+  }
+  // Visible changes, and changes that move back against the step's direction (flicker).
+  const changes = [];
+  let [previous, against] = [from, 0];
+  for (const s of drawn) {
+    if (s.shown === previous) continue;
+    if (previous !== null && direction !== 0 && Math.sign(s.shown - previous) === -direction) against++;
+    changes.push(s);
+    previous = s.shown;
+  }
+  // Gaps from the input to the first change, then between changes. A gap is a stall when at some sample inside it
+  // the engine asked for a frame the canvas did not show; otherwise the engine was easing and asked for no other.
+  const easing = [];
+  const stall = [];
+  const marks = [t0, ...changes.map((c) => c.t)];
+  for (let i = 1; i < marks.length; i++) {
+    const inside = samples.filter((s) => s.t >= marks[i - 1] && s.t < marks[i]);
+    const stalled = inside.some((s) => s.engine !== null && s.shown !== null && s.shown !== -1 && s.shown !== s.engine);
+    (stalled ? stall : easing).push(marks[i] - marks[i - 1]);
+  }
+  // Easing lag: how far the engine trails the scroll, in frames, and how long ago the scroll first passed the
+  // frame the engine asks for now (0 while it has not; the scroll moves in the step's direction only).
+  const lagFrames = [];
+  const lagFramesAtRender = [];
+  const lagMs = [];
+  for (const [i, s] of samples.entries()) {
+    if (s.engine === null) continue;
+    lagFrames.push(Math.abs(s.scroll - s.engine));
+    if (s.seen !== null) lagFramesAtRender.push(Math.abs(s.seen - s.engine));
+    if (direction === 0) continue;
+    const passed = samples.slice(0, i + 1).find((r) => direction * (r.scroll - s.engine) > 0);
+    lagMs.push(passed ? s.t - passed.t : 0);
+  }
+  return { samples: samples.length, blank: samples.length - drawn.length, onTarget, off, longestOffMs, unasked, changes, against, easing, stall, lagFrames, lagFramesAtRender, lagMs };
+}
 
 test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
 
 test("a two-minute sequence (1200 frames, 640x360) stays correct and bounded through sweeps and jumps", async ({ page, browserName }, testInfo) => {
-  test.skip(browserName !== "chromium", "measures Chromium's ImageBitmap decode path");
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
   const t = Date.now();
   const frames = generateFrames();
   const generateMs = Date.now() - t;
@@ -160,8 +239,10 @@ test("a two-minute sequence (1200 frames, 640x360) stays correct and bounded thr
   page.on("requestfinished", completed(true));
   page.on("requestfailed", completed(false));
   // Decoded bitmaps alive at once (width x height x 4 from creation until close); no deviceMemory hint.
+  // Counts only what goes through createImageBitmap: zero where the engine draws <img> frames.
   await page.addInitScript(() => {
     const stats = (window.__bitmaps = { live: 0, peak: 0, created: 0, closed: 0 });
+    if (typeof window.createImageBitmap !== "function" || typeof ImageBitmap === "undefined") return;
     const [open, create, close] = [new Set(), window.createImageBitmap.bind(window), ImageBitmap.prototype.close];
     window.createImageBitmap = (...args) => create(...args).then((bitmap) => {
       open.add(bitmap);
@@ -188,6 +269,8 @@ test("a two-minute sequence (1200 frames, 640x360) stays correct and bounded thr
     }, { intervals: [300], timeout: 30_000 }).toBe(true);
   };
   const shown = () => page.evaluate(() => window.__long.shown());
+  const target = () => page.evaluate(() => window.__long.target);
+  const rafsBetween = (span) => page.evaluate(({ t0, end }) => window.__long.rafs.filter((r) => r >= t0 && r <= end), span);
   const phases = {};
   const shownFrames = new Set();
 
@@ -205,45 +288,58 @@ test("a two-minute sequence (1200 frames, 640x360) stays correct and bounded thr
       const from = await shown();
       const t0 = await run();
       await expect.poll(shown, { message: `${name}: frame ${endpoint} on screen` }).toBe(endpoint);
-      expect(await page.evaluate(() => window.__long.target), `${name}: engine target`).toBe(endpoint);
-      // The canvas can update between rAF samples. Wait for the marker in the
-      // recording too, rather than silently using an earlier sample as the endpoint.
+      expect(await target(), `${name}: engine target`).toBe(endpoint);
+      // The canvas can update between rAF samples. Wait for the endpoint in the recording too,
+      // rather than silently using an earlier sample as the endpoint.
       await page.waitForFunction(([start, end]) => {
         const last = window.__long.changes.at(-1);
         return last?.frame === end && last.t >= start;
       }, [t0, endpoint]);
-      const { rafs, changes } = await page.evaluate((start) => ({
-        rafs: window.__long.rafs.filter((t) => t >= start),
-        changes: window.__long.changes.filter((c) => c.t >= start),
+      const recorded = await page.evaluate((start) => ({
+        rafs: window.__long.rafs.filter((r) => r >= start),
+        samples: window.__long.samples.filter((s) => s.t >= start),
+        settledAt: window.__long.changes.at(-1).t,
       }), t0);
-      const settledAt = changes.at(-1).t;
-      let previous = from;
-      const against = changes.filter(({ frame }) => {
-        const back = previous !== null && Math.sign(frame - previous) === -Math.sign(endpoint - from);
-        previous = frame;
-        return back;
-      }).length;
-      results.push({ t0, settledAt, rafs: rafs.filter((r) => r <= settledAt), changes, against });
+      const { settledAt } = recorded;
+      const step = analyseStep(recorded.samples.filter((s) => s.t <= settledAt), { t0, from, endpoint });
+      expect(step.changes.at(-1)?.shown, `${name}: last recorded change is the endpoint`).toBe(endpoint);
+      results.push({ t0, settledAt, rafs: recorded.rafs.filter((r) => r <= settledAt), ...step });
     }
     await settle();
     const after = await page.evaluate(() => ({ ...window.__bitmaps }));
     const asked = requests.slice(firstRequest);
     const earlier = new Set(requests.slice(0, firstRequest).map((r) => r.index));
-    const visible = results.flatMap((r) => r.changes.map((c) => c.frame));
+    const visible = results.flatMap((r) => r.changes.map((c) => c.shown));
     visible.forEach((frame) => shownFrames.add(frame));
-    // Time from the input to the first visible change, then between consecutive visible changes, until the endpoint.
-    const intervals = results.flatMap((r) => gaps([r.t0, ...r.changes.map((c) => c.t)]));
+    const all = (key) => results.flatMap((r) => r[key]);
+    const easing = all("easing");
+    const stall = all("stall");
     const rafs = results.flatMap((r) => gaps(r.rafs));
+    const samples = results.reduce((sum, r) => sum + r.samples, 0);
+    const blank = results.reduce((sum, r) => sum + r.blank, 0);
+    const off = all("off");
     return (phases[name] = {
       steps: results.length,
       settleMs: results.map((r) => round(r.settledAt - r.t0)),
       visibleChanges: visible.length,
       distinctFrames: new Set(visible).size,
       changesAgainstDirection: results.reduce((sum, r) => sum + r.against, 0),
-      frameChangeMs: dist(intervals),
-      jankOver50Ms: intervals.filter((v) => v > JANK_MS).length,
+      shownNotAskedSamples: results.reduce((sum, r) => sum + r.unasked, 0),
+      samples: { total: samples, blank, onTarget: results.reduce((sum, r) => sum + r.onTarget, 0) },
+      framesOnTarget: share(results.reduce((sum, r) => sum + r.onTarget, 0), samples - blank),
+      offTarget: {
+        samples: off.length,
+        framesAway: dist(off.map((s) => Math.abs(s.engine - s.shown))),
+        longestMs: round(Math.max(0, ...results.map((r) => r.longestOffMs))),
+      },
+      easingLag: { frames: dist(all("lagFrames")), framesAtRender: dist(all("lagFramesAtRender")), ms: dist(all("lagMs")) },
+      frameChangeMs: dist([...easing, ...stall]),
+      frameChangeEasingMs: dist(easing),
+      frameChangeStallMs: dist(stall),
+      easingOver50Ms: easing.filter((v) => v > SLOW_MS).length,
+      stallOver50Ms: stall.filter((v) => v > SLOW_MS).length,
       rafMs: dist(rafs),
-      rafOver50Ms: rafs.filter((v) => v > JANK_MS).length,
+      rafOver50Ms: rafs.filter((v) => v > SLOW_MS).length,
       network: {
         requests: asked.length, uniqueFrames: new Set(asked.map((r) => r.index)).size,
         refetchedFromEarlierPhases: new Set(asked.filter((r) => earlier.has(r.index)).map((r) => r.index)).size,
@@ -262,8 +358,22 @@ test("a two-minute sequence (1200 frames, 640x360) stays correct and bounded thr
   const startup = await measure("startup", [[() => page.evaluate(() => window.__long.start()), 0]]);
   const sweep = (from, to) => () => page.evaluate(([a, b, ms]) => window.__long.sweep(a, b, ms), [from, to, SWEEP_MS]);
   const forward = await measure("forward", [[sweep(0, FRAMES - 1), FRAMES - 1]]);
+  const forwardRafs = gaps(await rafsBetween(await page.evaluate(() => window.__long.lastSweep)));
   const reverse = await measure("reverse", [[sweep(FRAMES - 1, 0), 0]]);
   const jumps = await measure("jumps", JUMPS.map((frame) => [() => page.evaluate((f) => window.__long.jump(f), frame), frame]));
+
+  // Instrumentation overhead: the forward sweep again with no canvas readback, checking only its endpoints.
+  // It runs after the other phases, so downloads the engine kept make it network-warm.
+  await page.evaluate(() => window.__long.jump(0));
+  await expect.poll(shown, { message: "overhead pass: frame 0 on screen" }).toBe(0);
+  await settle();
+  await page.evaluate(() => (window.__long.readback = false));
+  await sweep(0, FRAMES - 1)();
+  await expect.poll(target, { message: "overhead pass: engine target" }).toBe(FRAMES - 1);
+  await page.evaluate(() => (window.__long.readback = true));
+  await expect.poll(shown, { message: "overhead pass: last frame on screen" }).toBe(FRAMES - 1);
+  const bareRafs = gaps(await rafsBetween(await page.evaluate(() => window.__long.lastSweep)));
+  await settle();
 
   const requestsBeforeDestroy = requests.length;
   await page.evaluate(() => window.__long.destroy());
@@ -272,22 +382,37 @@ test("a two-minute sequence (1200 frames, 640x360) stays correct and bounded thr
   const bitmaps = await page.evaluate(() => ({ ...window.__bitmaps }));
   const invalidMarkers = await page.evaluate(() => window.__long.invalid);
   const timesRequested = (index) => requests.filter((r) => r.index === index).length;
+  const bitmapPath = bitmaps.created > 0;
+  if (!bitmapPath) for (const phase of Object.values(phases)) phase.bitmaps = null;
 
   const report = {
+    browser: browserName,
     video: { seconds: SECONDS, fps: FPS, frames: FRAMES, size: `${WIDTH}x${HEIGHT}`, totalBytes, generateMs },
     scroll: { pxPerFrame: PX_PER_FRAME, sweepMs: SWEEP_MS, jumps: JUMPS },
     units: {
-      "*Ms": "milliseconds of page time (performance.now); frameChangeMs is the input to the first visible change, then between visible changes, until the endpoint; rafMs is the rAF cadence over the same span",
-      "jankOver50Ms / rafOver50Ms": "count of those intervals above 50 ms",
+      sample: "one per animation frame, read first in the frame: the canvas marker (shown), the engine's frame at its last render (engine, onProgress), the frame the scroll position implies now (scroll, from scrollY) and performance.now(). It is what the compositor received, not a physical display timestamp",
+      framesOnTarget: "share of samples with a frame on the canvas where shown === engine",
+      "offTarget.*": "samples where the canvas shows another frame than the engine asks for (a decode stall); framesAway = |engine - shown|; longestMs = longest consecutive stretch of such samples, in milliseconds",
+      "easingLag.*": "frames = |scroll - engine| per sample; framesAtRender = |scroll the engine rendered against - engine| (pure easing, without the one-frame order of the scroll driver); ms = time since the scroll first passed the frame the engine asks for (0 while it has not)",
+      "frameChangeMs / frameChangeEasingMs / frameChangeStallMs": "milliseconds from the input to the first visible change, then between visible changes, until the endpoint; a gap is a stall when at some sample inside it the engine asked for a frame the canvas did not show, otherwise easing (the engine asked for no other frame)",
+      "easingOver50Ms / stallOver50Ms": "count of easing / stall gaps longer than 50 milliseconds",
+      "rafMs / rafOver50Ms": "milliseconds between animation frames over the same span, and the count above 50 milliseconds",
+      changesAgainstDirection: "visible changes that move back against the step's direction (flicker)",
+      shownNotAskedSamples: "samples showing a frame outside [frame before the input, furthest frame the engine asked for so far]",
+      overhead: "rafMs of the forward sweep span (input to the last scroll) with per-frame canvas readback (instrumented) and without it (bare, a later network-warm pass)",
       "network.*Bytes": "compressed WebP bodies of frame URLs requested (route) or completed (requestfinished) from the phase start until its downloads settle",
-      "bitmaps.*": `decoded ImageBitmaps alive at once, bytes = width x height x 4; frames = bytes / ${FRAME_BYTES}; peak within the phase`,
+      "bitmaps.*": bitmapPath ? `decoded ImageBitmaps alive at once, bytes = width x height x 4; frames = bytes / ${FRAME_BYTES}; peak within the phase` : `null: ${NO_BITMAPS}`,
     },
     phases,
-    teardown: { ...bitmaps, requestsAfterDestroy: requests.length - requestsBeforeDestroy },
+    overhead: {
+      instrumented: { rafMs: dist(forwardRafs), rafOver50Ms: forwardRafs.filter((v) => v > SLOW_MS).length },
+      bare: { rafMs: dist(bareRafs), rafOver50Ms: bareRafs.filter((v) => v > SLOW_MS).length },
+    },
+    teardown: { bitmaps: bitmapPath ? bitmaps : null, requestsAfterDestroy: requests.length - requestsBeforeDestroy },
     invariants: { overlappingRequests: overlaps, failedRequests: failed, invalidMarkers, coarseRequestedOnce: COARSE.every((i) => timesRequested(i) === 1) },
   };
   await testInfo.attach("performance-long.json", { body: JSON.stringify(report, null, 2), contentType: "application/json" });
-  console.log(`long sequence benchmark: ${JSON.stringify(report)}`);
+  console.log(`long sequence benchmark (${browserName}): ${JSON.stringify(report)}`);
 
   // Startup: the coarse pass and what is near, never the whole sequence.
   expect(COARSE.filter((i) => !requests.slice(0, startup.network.requests).some((r) => r.index === i))).toEqual([]);
@@ -298,14 +423,22 @@ test("a two-minute sequence (1200 frames, 640x360) stays correct and bounded thr
     expect(phase.network.requests).toBe(phase.network.uniqueFrames);
   }
   expect(jumps.settleMs).toHaveLength(JUMPS.length);
+  // The canvas never flickers back against the step's direction. shownNotAskedSamples stays report-only:
+  // when the asked frame is not decoded yet, the engine draws the nearest decoded one, which can lie
+  // just outside the asked range (WebKit showed 1 such sample on jumps).
+  for (const [name, phase] of Object.entries(phases)) {
+    expect({ phase: name, against: phase.changesAgainstDirection }).toEqual({ phase: name, against: 0 });
+  }
   // Network: no frame is requested while its previous request is in flight; the coarse pass is kept.
   expect(report.invariants).toEqual({ overlappingRequests: 0, failedRequests: 0, invalidMarkers: 0, coarseRequestedOnce: true });
   expect([...shownFrames].filter((frame) => !requests.some((r) => r.index === frame))).toEqual([]);
-  // Memory: decoded frames stay within the engine's window in every phase.
-  for (const phase of Object.values(phases)) expect(phase.bitmaps.peakFrames).toBeLessThanOrEqual(DECODE_CEILING);
-  expect(forward.bitmaps.decoded).toBeGreaterThan(0);
-  // Teardown: every bitmap closed and nothing downloaded afterwards.
-  expect(bitmaps.created).toBeGreaterThan(0);
-  expect(bitmaps.closed).toBe(bitmaps.created);
   expect(report.teardown.requestsAfterDestroy).toBe(0);
+  // Memory (Chromium's ImageBitmap path): decoded frames stay within the engine's window in every phase, and
+  // teardown closes every bitmap.
+  if (browserName === "chromium") {
+    expect(bitmapPath, "Chromium decodes ImageBitmaps").toBe(true);
+    for (const phase of Object.values(phases)) expect(phase.bitmaps.peakFrames).toBeLessThanOrEqual(DECODE_CEILING);
+    expect(forward.bitmaps.decoded).toBeGreaterThan(0);
+    expect(bitmaps.closed).toBe(bitmaps.created);
+  }
 });

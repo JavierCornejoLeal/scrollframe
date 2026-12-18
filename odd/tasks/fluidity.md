@@ -1,0 +1,24 @@
+# Faithful fluidity benchmark and top-tier smoothness
+Branch perf/fluidity from main 8aa977f (renamed from perf/jump-latency, no commits).
+
+## Specs
+- S1: "El benchmark debe ser 100% lo que suceda, es decir tenemos que ser fiables al 100%"
+- S2: "Debemos de optimizarlo al tope de gama para basicametne que los usuarios sientan que es lo mas fluido posible y facil de utilizar"
+
+## Tasks
+- [x] T1 S1 Benchmark records what is on screen against what the engine and the scroll ask for, per frame, in every browser; separates easing from stalls; quantifies its own overhead · worker · checked
+- [ ] T2 S2 Reverse decoding: screen on the engine's frame as often in reverse as forward, measured before/after · worker · pending
+- [ ] T3 S2 Adaptive smoothing: keep 80 ms on slow movement, cut lag on fast scroll and long jumps, measured before/after · worker · pending
+
+## Log
+- L1: "El benchmark debe ser 100% lo que suceda, es decir tenemos que ser fiables al 100%"
+- L2: "Debemos de optimizarlo al tope de gama para basicametne que los usuarios sientan que es lo mas fluido posible y facil de utilizar"
+- L3: Context: jankOver50Ms counted the 80 ms exponential easing tail (last frame of each jump, 83-100 ms) as jank. Destination-first decoding was neutral and reverted (see odd/tasks/jump-latency.md history, memory performance/jump-gaps-easing-tail).
+- L4: Limit to state honestly: a page cannot observe physical display timestamps; the benchmark can observe, per animation frame, the canvas contents the compositor receives.
+- L5: Faithful benchmark results (1 run each, instrumentation overhead negligible: instrumented vs bare rAF p50 identical in all 3 browsers). No stall gap >50 ms anywhere. All >50 ms gaps are easing (1 per sweep, 5 per jump set).
+  - Easing lag: during 2 s sweeps the engine trails the scroll by 43-44 frames, 67 ms p50, 216-233 ms p95, up to 350 ms (all browsers). This is the 80 ms smoothing.
+  - On-target share (screen shows what the engine asks): forward 0.84 Chromium / 0.83 Firefox / 0.69 WebKit; reverse 0.17 / 0.18 / 0.26 with the screen 6-7 frames away (longest off-target run 1983 ms Chromium). Decoding trails the engine on reverse.
+  - Jumps: on-target 0.58-0.69; screen up to 663 frames from the asked frame for up to 233 ms at jump start.
+  - WebKit showed 1 sample of a frame outside the asked range on jumps (nearest-decoded fallback); made report-only, flicker-back check kept.
+- L6: User chose "Suavizado adaptativo (recomendado)": "Mantener los 80 ms en movimientos lentos, que se ven suaves, y reducir el retraso cuando el scroll es rápido o el salto es largo. Se mide el retraso antes y después." Reverse decoding fix approved as invisible to the feel.
+- L7: Final benchmark passed in Chromium, Firefox and WebKit; performance.spec.mjs 2 passed. Extra finding: WebKit still refetches on reverse (523 requests) and jumps (760), while Chromium and Firefox refetch none. The byte budget from PR #40 needs a known size; WebKit likely reports no encodedBodySize here, so the 600-frame fallback applies. Investigate in T2.
