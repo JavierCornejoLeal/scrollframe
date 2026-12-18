@@ -171,6 +171,9 @@ const ADAPTIVE_SOURCE_WIDTH = 3840;
 
 const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
+/** Only unwinds into the `finally` of generateSequence, which removes staging and re-raises the signal. */
+const interrupted = (signal: NodeJS.Signals): Error => new Error(`Interrupted by ${signal}.`);
+
 interface Interruption {
   /** The signal received, once one arrives. */
   readonly signal: NodeJS.Signals | null;
@@ -357,7 +360,7 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
       await Promise.all(working); // nothing may still write into staging when it is removed
       if (failure || interruption.signal) child.kill();
     }
-    if (interruption.signal) throw new Error(`Interrupted by ${interruption.signal}.`);
+    if (interruption.signal) throw interrupted(interruption.signal);
     if (failure) throw failure;
     if ((await exited) !== 0) throw new Error(`ffmpeg failed:\n${stderr}`);
     if (count < 2) throw new UsageError("The video produced fewer than 2 frames.");
@@ -373,7 +376,7 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
     };
     await writeFile(join(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     interruption.stop(); // the swap restores on its own, and needs staging until it ends
-    if (interruption.signal) throw new Error(`Interrupted by ${interruption.signal}.`);
+    if (interruption.signal) throw interrupted(interruption.signal);
     await swapIntoPlace(options.out, staging, previous);
     return { manifest, manifestPath: join(options.out, "manifest.json"), bytesBySet };
   } finally {

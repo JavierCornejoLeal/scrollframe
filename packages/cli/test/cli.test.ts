@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { parseManifest } from "@scrollframe/core";
 import {
   UsageError,
@@ -119,6 +119,34 @@ describe.skipIf(!hasFfmpeg)("generateSequence (end to end)", () => {
     await generateSequence(options([video, "-o", out, "-f", "4", "-w", "720,1280,1920", "--force"]));
     expect(existsSync(join(out, "keep.txt"))).toBe(true);
     expect(readdirSync(join(out, "mobile"))).toHaveLength(5);
+  }, 60_000);
+
+  it("a signal after extraction keeps the previous sequence and is re-raised once", async () => {
+    const out = join(scratch, "interrupted", "sequence");
+    spawnSync(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30:duration=2", video]);
+    await generateSequence(options([video, "-o", out, "-f", "4", "-w", "720,1280,1920"]));
+    const listing = () => readdirSync(out, { recursive: true }).map(String).sort();
+    const files = listing();
+    const manifest = readFileSync(join(out, "manifest.json"), "utf8");
+    const listeners = process.listenerCount("SIGINT");
+    // Stands in for the real signal: the process must not end inside the test runner.
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+    // The size summary is logged once every frame is written, before the manifest and the swap.
+    const log = (line: string) => {
+      if (/^\s+mobile\s+\d+x\d+/.test(line)) process.emit("SIGINT", "SIGINT");
+    };
+    try {
+      // 6 frames instead of the 4 on disk: a swap would change the manifest and the files.
+      await expect(generateSequence(options([video, "-o", out, "-f", "6", "-w", "720,1280,1920", "--force"]), log)).rejects.toThrow(
+        "Interrupted by SIGINT.",
+      );
+      expect(kill.mock.calls).toEqual([[process.pid, "SIGINT"]]);
+    } finally {
+      kill.mockRestore();
+    }
+    expect(readFileSync(join(out, "manifest.json"), "utf8")).toBe(manifest);
+    expect(listing()).toEqual(files);
+    expect(process.listenerCount("SIGINT")).toBe(listeners);
   }, 60_000);
 
   it("fails clearly for a missing video", async () => {
