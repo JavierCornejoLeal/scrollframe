@@ -9,17 +9,22 @@
   "scripts": {
     "build": "pnpm -r --if-present build",
     "test": "vitest run --passWithNoTests",
+    "coverage": "vitest run --coverage",
     "e2e": "pnpm build && node e2e/scripts/prepare.mjs --run",
+    "lint": "biome lint",
+    "size": "node scripts/check-size.mjs",
     "typecheck": "pnpm build && pnpm -r --if-present typecheck",
     "changeset": "changeset",
     "release": "pnpm build && changeset publish"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
     "@changesets/cli": "^2.29.0",
     "@types/node": "^22.0.0",
+    "@vitest/coverage-v8": "3.2.7",
+    "jsdom": "^26.0.0",
     "tsup": "^8.5.0",
     "typescript": "^5.9.0",
-    "vitest": "^3.2.0",
-    "jsdom": "^26.0.0"
+    "vitest": "^3.2.0"
   }
 }

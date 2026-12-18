@@ -52,6 +52,26 @@ jobs:
         node: [22]
     steps: *unit-steps
 
+  # Code quality gates: Biome lint, coverage floors (vitest.config.ts) and gzip size budgets
+  # of the built entries (scripts/check-size.mjs). One Linux runner is enough: none is platform-specific.
+  quality:
+    name: quality (lint, coverage, size)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm coverage
+      # The size check never builds: it measures what `pnpm build` just wrote.
+      - run: pnpm build
+      - run: pnpm size
+
   # Packs the tarballs exactly as `npm publish` would and lints what users will receive.
   package:
     name: package
@@ -197,7 +217,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [unit, package, cli-e2e, npm-blocked-scripts, browser-e2e]
+    needs: [unit, quality, package, cli-e2e, npm-blocked-scripts, browser-e2e]
     runs-on: ubuntu-latest
     steps:
       - name: every job succeeded

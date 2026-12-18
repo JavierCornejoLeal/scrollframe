@@ -270,10 +270,24 @@ pnpm install
 pnpm test        # vitest, including an end-to-end run with real ffmpeg
 pnpm typecheck
 pnpm build
+pnpm lint        # Biome lint (errors fail; warnings are advisory)
+pnpm coverage    # vitest with V8 coverage; fails below the floors in vitest.config.ts
+pnpm size        # gzip size of the built entries against their budgets (run pnpm build first)
 pnpm e2e         # packs the tarballs, installs them in a throwaway app and runs the CLI + Playwright (Chromium) suites
 ```
 
 `pnpm e2e` builds the consumer project in your temp folder (`--work <dir>` to change it) and prints where the Playwright report and the recorded scroll video are.
+
+### Quality gates
+
+| Gate | Limit | Where it is set |
+| --- | --- | --- |
+| Coverage (all `packages/*/src`) | lines 98%, statements 98%, branches 93%, functions 99% | `vitest.config.ts` |
+| `@scrollframe/core` `dist/index.js` | 9300 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/react` `dist/index.js` | 1150 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/element` `dist/index.global.js` | 8400 B gzip | `scripts/check-size.mjs` |
+
+`pnpm size` never builds, and fails when an entry is missing, empty or over budget. To check another checkout, pass its root: `node scripts/check-size.mjs <repo-root>`.
 
 ### CI
 
@@ -282,6 +296,7 @@ Every pull request and push to `main` runs:
 | Job | What it proves |
 | --- | --- |
 | `unit` | Unit tests, typecheck and build on Node 22/24 (Linux) and Node 22 (macOS, Windows) |
+| `quality` | Biome lint, coverage floors, build and size budgets on Node 24 (Linux) |
 | `package` | The packed tarballs pass `publint` and `arethetypeswrong` |
 | `cli e2e` | The tarballs install with plain npm on Linux (Node 20/22/24), macOS and Windows, and the CLI turns a synthetic ffmpeg video into a valid sequence |
 | `cli e2e (npm 12, …)` | With install scripts blocked and no ffmpeg on PATH, the CLI explains the missing binary, and both documented fixes work |

@@ -73,7 +73,7 @@ export async function runCli(argv: string[], io: CliIO, overrides: Partial<RunDe
   const prompter = createPrompter(io.stdin, io.stdout as NodeJS.WritableStream);
   const deps: RunDeps = { ...defaultDeps(io), ...overrides };
   const ask = overrides.ask ?? prompter.ask;
-  let parsed;
+  let parsed: ReturnType<typeof parseCommandLine>;
   try {
     parsed = parseCommandLine(argv);
   } catch (error) {

@@ -108,6 +108,7 @@ export function ScrollSequence({
             style={fill}
           />
         </picture>
+        {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: decorative canvas without tabIndex is not focusable; the <picture> fallback carries the content. */}
         <canvas ref={canvasRef} aria-hidden="true" style={{ ...fill, pointerEvents: "none" }} />
         <div className={overlayClassName} style={{ position: "absolute", inset: 0 }}>
           {children}
