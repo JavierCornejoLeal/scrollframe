@@ -8,5 +8,13 @@ export default defineConfig({
   },
   test: {
     include: ["packages/*/test/**/*.test.ts", "packages/*/test/**/*.test.tsx"],
+    coverage: {
+      provider: "v8",
+      // Listing sources (not just imported ones) reports untested files at 0%.
+      include: ["packages/*/src/**/*.{ts,tsx}"],
+      reporter: ["text", "html"],
+      // Floors sit at the measured baseline (whole percent) so coverage cannot regress.
+      thresholds: { lines: 98, statements: 98, branches: 93, functions: 99 },
+    },
   },
 });

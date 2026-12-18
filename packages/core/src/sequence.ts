@@ -460,7 +460,8 @@ export class ScrollSequence {
       order = coarseToFineOrder(frameCount);
       if (frameCount > COARSE_FRAMES) {
         this.coarse = new Set(order.filter((i) => i % COVERAGE_STRIDE === 0 || i === frameCount - 1));
-        const at = (this.startedAt ??= frameIndexFromProgress(this.progress, frameCount));
+        this.startedAt ??= frameIndexFromProgress(this.progress, frameCount);
+        const at = this.startedAt;
         if (!this.scrolled) {
           const stride = this.refined ? REFINED_STRIDE : STARTUP_STRIDE;
           order = order.filter((i) => i % stride === 0 || i === frameCount - 1 || i === at);
