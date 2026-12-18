@@ -190,3 +190,32 @@ test("Ctrl+C during --force keeps the previous sequence and exits by the signal"
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// The first Ctrl+C waits for the frames in progress; a second one is the way out of that wait.
+test("a second Ctrl+C ends the CLI by the signal without waiting", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
+  const root = mkdtempSync(join(import.meta.dirname, ".interrupted-"));
+  try {
+    const out = join(root, "seq");
+    const bin = join(import.meta.dirname, "node_modules/@scrollframe/cli/dist/cli.js");
+    const child = spawn(process.execPath, [bin, VIDEO, "--out", out, "--frames", "60"], { stdio: "ignore" });
+    let running = true;
+    const exited = new Promise((resolve) =>
+      child.once("exit", (code, signal) => {
+        running = false;
+        resolve({ code, signal });
+      }),
+    );
+    const encoding = () =>
+      existsSync(out) &&
+      readdirSync(out, { recursive: true }).some((entry) => /^\.scrollframe-new-[^/\\]+[/\\].+\.webp$/.test(entry));
+    while (running && !encoding()) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(running, "the CLI exited before writing any frame");
+    child.kill("SIGINT");
+    // Apart, so they are two deliveries and not one coalesced signal.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (running) child.kill("SIGINT");
+    assert.deepEqual(await exited, { code: null, signal: "SIGINT" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
