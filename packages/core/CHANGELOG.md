@@ -1,5 +1,11 @@
 # @scrollframe/core
 
+## 0.5.3
+
+### Patch Changes
+
+- 9fb4566: Fast scrolling now anticipates the next frame even when images are already downloaded and decode quickly. During easing, the renderer avoids showing an image ahead of the target and then jumping backwards to correct it.
+
 ## 0.5.2
 
 ### Patch Changes
