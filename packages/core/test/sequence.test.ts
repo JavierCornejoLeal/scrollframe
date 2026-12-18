@@ -586,6 +586,88 @@ describe("fluid scrolling", () => {
     expect(onProgress).toHaveBeenLastCalledWith(0.5, 20);
   });
 
+  describe("adaptive smoothing by default", () => {
+    const long = () => parseManifest({ ...manifest, frameCount: 300, padding: 4 });
+    /** One engine with the default smoothing and one with an explicit 80, both started at the top. */
+    function pair() {
+      const adaptive = vi.fn();
+      const fixed = vi.fn();
+      create({ manifest: long(), smoothing: undefined, onProgress: adaptive }).engine.start();
+      create({ manifest: long(), smoothing: 80, onProgress: fixed }).engine.start();
+      flushFrames();
+      const last = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.at(-1)![0] as number;
+      return { adaptive: () => last(adaptive), fixed: () => last(fixed) };
+    }
+    /** Frames each engine still needs to reach the end once the scroll is there; both run on every frame. */
+    function framesToArrive(adaptive: () => number, fixed: () => number, trail: number[] = []) {
+      let adaptiveFrames = 0;
+      let fixedFrames = 0;
+      while ((adaptive() !== 1 || fixed() !== 1) && fixedFrames < 500) {
+        flushFrames();
+        trail.push(adaptive());
+        if (adaptive() !== 1) adaptiveFrames++;
+        if (fixed() !== 1) fixedFrames++;
+      }
+      return { adaptiveFrames, fixedFrames };
+    }
+
+    it("lags a fast sweep by fewer frames than an explicit 80 ms, still easing", () => {
+      const { adaptive, fixed } = pair();
+      let adaptiveLag = 0;
+      let fixedLag = 0;
+      for (let i = 1; i <= 40; i++) {
+        scrollTo(i / 40);
+        flushFrames();
+        adaptiveLag = (i / 40 - adaptive()) * 300;
+        fixedLag = (i / 40 - fixed()) * 300;
+      }
+      expect(adaptiveLag).toBeGreaterThan(1);
+      expect(adaptiveLag).toBeLessThan(fixedLag * 0.6);
+      const { adaptiveFrames, fixedFrames } = framesToArrive(adaptive, fixed);
+      expect(adaptiveFrames).toBeLessThan(fixedFrames);
+    });
+
+    it("reaches the end of a long jump sooner than an explicit 80 ms, without snapping", () => {
+      const adaptiveTrail: number[] = [];
+      const { adaptive, fixed } = pair();
+      scrollTo(1);
+      flushFrames();
+      expect(adaptive()).toBeGreaterThan(fixed());
+      expect(adaptive()).toBeLessThan(1);
+      adaptiveTrail.push(adaptive());
+      const { adaptiveFrames, fixedFrames } = framesToArrive(adaptive, fixed, adaptiveTrail);
+      expect(adaptiveFrames).toBeLessThan(fixedFrames * 0.8);
+      for (let i = 1; i < adaptiveTrail.length; i++) expect(adaptiveTrail[i]).toBeGreaterThanOrEqual(adaptiveTrail[i - 1]!);
+    });
+
+    it("eases a slow scroll like 80 ms", () => {
+      const { adaptive, fixed } = pair();
+      for (let i = 1; i <= 60; i++) {
+        scrollTo((i * 0.4) / 300);
+        flushFrames();
+        expect(Math.abs(adaptive() - fixed()) * 300).toBeLessThan(0.1);
+      }
+      expect((0.08 - adaptive()) * 300).toBeGreaterThan(1.5);
+    });
+
+    it("keeps an explicit smoothing exactly exponential", () => {
+      const step = (smoothing: number) => 1 - Math.exp(-1000 / 60 / smoothing);
+      for (const smoothing of [0, 20, 80, 200]) {
+        const onProgress = vi.fn();
+        create({ manifest: long(), smoothing, onProgress }).engine.start();
+        flushFrames();
+        scrollTo(1);
+        flushFrames();
+        expect(onProgress.mock.calls.at(-1)![0]).toBeCloseTo(smoothing ? step(smoothing) : 1, 10);
+        flushFrames();
+        const expected = smoothing ? 1 - (1 - step(smoothing)) ** 2 : 1;
+        expect(onProgress.mock.calls.at(-1)![0]).toBeCloseTo(expected, 10);
+        scrollTo(0);
+        for (let i = 0; i < 200; i++) flushFrames();
+      }
+    });
+  });
+
   it("stops asking for animation frames once it has arrived", async () => {
     create({ smoothing: 80 }).engine.start();
     flushFrames();

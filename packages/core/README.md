@@ -12,6 +12,12 @@ When the section approaches the viewport, the engine starts fetching frames:
 
 This changes when images load, not their resolution or compression.
 
+## Smoothing
+
+The sequence eases towards the scroll position instead of jumping to it. `smoothing` is the easing time constant in milliseconds; `0` follows the scroll exactly.
+
+Without `smoothing`, the time constant is 80 ms while the sequence is a few frames behind, as in a slow scroll. It shortens as the sequence falls further behind a fast scroll or a long jump: 80 ms divided by 1 + (frames behind / 12)², never under 32 ms. The motion stays eased, without snapping, but trails a fast scroll by fewer frames and settles a long jump sooner. An explicit value, 80 included, keeps that time constant at every speed.
+
 ## Decoded frames
 
 The engine estimates decoded pixels at width × height × 4 bytes per frame and targets 160 MB per sequence. If `navigator.deviceMemory` reports less than 4 GB, the target scales down proportionally. Without that hint the default applies. At 1296×2160, the engine retains up to 14 frames by default or 7 with a 2 GB hint.
