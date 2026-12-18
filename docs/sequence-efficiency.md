@@ -45,6 +45,24 @@ The measurements and timings are attached to the Playwright report as `performan
 npx playwright test tests/performance.spec.mjs --project=chromium
 ```
 
+## Two-minute sequence (Chromium)
+
+In the same prepared fixture, run three samples sequentially to avoid competing for CPU:
+
+```sh
+npx playwright test tests/performance-long.spec.mjs --project=chromium --repeat-each=3 --workers=1
+```
+
+The test generates 120 seconds of `testsrc2` at 10 fps (1,200 distinct 640×360 WebPs, quality 70). It drives the packaged core at 1280×720, DPR 1, without network throttling. Two seconds of scrolling traverse the entire sequence, first forward and then backward. Five jumps target frames 900, 150, 1100, 600 and 37. This tests long-sequence scheduling, not real-world video compression or two minutes of playback.
+
+Read `performance-long.json` in the Playwright report. Each phase records:
+
+- **Frame changes:** a binary marker in the canvas identifies the frame sampled on each animation callback. `frameChangeMs` includes input to first change and gaps between changes through the target. `jankOver50Ms` counts intervals longer than 50 ms. Compare with `rafMs` and `rafOver50Ms` to distinguish a repeated image from a delayed browser callback. These are instrumented canvas samples, not physical display timestamps. Readback itself adds overhead.
+- **Memory:** `peakLiveBytes` estimates open decoded bitmaps (width × height × 4), not heap, GPU or process memory. `decoded` includes repeated decodes. Teardown must release every bitmap.
+- **Transfer:** `requestedBytes` and `deliveredBytes` count compressed frame bodies requested and completed during each phase, including time for downloads to settle. They exclude HTTP overhead. Revisiting a distant frame can trigger another download after eviction.
+
+Compare runs on the same host. Timing distributions are diagnostic, not CI limits. The test checks target frames, minimum visible changes, bounded bitmap memory, request invariants and cleanup.
+
 ## Acceptance criteria
 
 - Reduce the first complete batch by more than 70% on the reference clip. Report later network totals separately: background refinement spends some of that saving.
