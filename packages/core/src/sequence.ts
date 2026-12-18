@@ -39,8 +39,15 @@ const KEEP_DOWNLOADED = 600;
  * every frame. Afterwards, every frame; once every STARTUP_STRIDE-th one is there, what is around a
  * slow scroll (under NEAR_SPEED frames/ms) first. Out of the preload margin, it starts no download.
  */
+// A quarter of the frames (gaps of 3) is enough to scrub before the visitor scrolls.
 const STARTUP_STRIDE = 4;
+// Half the frames (gaps of 1) once the visitor lingers, still half the bytes of every frame.
 const REFINED_STRIDE = 2;
+/**
+ * The first pass of the coarse-to-fine order (every 16th frame and the last): what a long scroll or a
+ * quick reversal can always find nearby, so it is downloaded before refining near the position.
+ */
+const COVERAGE_STRIDE = 16;
 const REFINE_AFTER_MS = 2500;
 const NEAR_SPEED = 0.025;
 const STARTUP_AHEAD = 32;
@@ -56,6 +63,11 @@ const DECODE_AHEAD = 10;
 /** Milliseconds of scroll the lookahead grows by while moving. */
 const LOOKAHEAD_MS = 100;
 const DECODE_BEHIND = 3;
+/**
+ * At most 1/REVERSAL_SHARE of the decode window is kept behind the scroll: enough for a reversal to
+ * find a decoded neighbour, while most of a small memory budget still goes ahead.
+ */
+const REVERSAL_SHARE = 4;
 /** Bytes of decoded frames kept with 4 GB or more (navigator.deviceMemory, or when it is unknown). */
 const DECODED_BYTES = 160_000_000;
 const FULL_MEMORY_GB = 4;
@@ -447,7 +459,7 @@ export class ScrollSequence {
     if (frameCount <= EAGER_FRAMES) {
       order = coarseToFineOrder(frameCount);
       if (frameCount > COARSE_FRAMES) {
-        this.coarse = new Set(order.filter((i) => i % 16 === 0 || i === frameCount - 1));
+        this.coarse = new Set(order.filter((i) => i % COVERAGE_STRIDE === 0 || i === frameCount - 1));
         const at = (this.startedAt ??= frameIndexFromProgress(this.progress, frameCount));
         if (!this.scrolled) {
           const stride = this.refined ? REFINED_STRIDE : STARTUP_STRIDE;
@@ -545,7 +557,7 @@ export class ScrollSequence {
     const base = stride === 1 ? Math.round(head) : Math.round(head / stride) * stride;
     // The window, with the frame on screen, fits the limit, so nothing it asks for is evicted.
     const limit = this.decodeLimit;
-    const behind = Math.min(DECODE_BEHIND, Math.floor((limit - 1) / 4));
+    const behind = Math.min(DECODE_BEHIND, Math.floor((limit - 1) / REVERSAL_SHARE));
     const ahead = Math.min(limit - 1 - behind, DECODE_AHEAD, IDLE_AHEAD + Math.ceil(speed * LOOKAHEAD_MS));
     const wanted: number[] = [];
     for (let k = 0; k < ahead; k++) wanted.push(base + k * stride * this.direction);
