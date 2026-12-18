@@ -25,6 +25,8 @@ class FakeImage {
   static arrived = new Set<string>();
   static waiting = new Map<string, FakeImage[]>();
   static decoded: string[] = [];
+  /** Every download of a frame (onload set before src), also of one the browser has cached. */
+  static downloads: string[] = [];
   decoding = "";
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
@@ -36,6 +38,7 @@ class FakeImage {
   }
   set src(url: string) {
     this.url = url;
+    if (this.onload) FakeImage.downloads.push(url);
     if (FakeImage.arrived.has(url)) {
       queueMicrotask(() => this.finish(true));
       return;
@@ -130,6 +133,7 @@ beforeEach(() => {
   FakeImage.arrived = new Set();
   FakeImage.waiting = new Map();
   FakeImage.decoded = [];
+  FakeImage.downloads = [];
   FakeObserver.instances = [];
   rafQueue = [];
   rect = { top: 0, height: 3000 };
@@ -1208,5 +1212,121 @@ describe("decoded memory", () => {
     expect(open().length).toBeLessThanOrEqual(6);
     expect(open().map(({ index }) => index)).toEqual(expect.arrayContaining([7, 52]));
     expect(drawn().index).toBe(52); // the nearest that arrived, at 22 from frame 30
+  });
+});
+
+describe("downloaded memory of a long sequence", () => {
+  const long = parseManifest({ ...manifest, frameCount: 1800, padding: 4 });
+  const at = (url: string) => Number(/f-(\d+)/.exec(url)![1]);
+  /** Frames downloaded more than once: let go of, then needed again. */
+  const again = (downloads: number[]) => [...new Set(downloads.filter((frame, i) => downloads.indexOf(frame) !== i))];
+
+  /** Scrolls from frame `from` to `to` in steps of about 120 frames, letting each step download. */
+  async function sweep(from: number, to: number, settle: () => Promise<void>) {
+    const steps = Math.ceil(Math.abs(to - from) / 120);
+    for (let k = 1; k <= steps; k++) {
+      rect.top = (-2000 * (from + ((to - from) * k) / steps)) / 1799;
+      window.dispatchEvent(new Event("scroll"));
+      await settle();
+    }
+  }
+  async function visit(stops: number[], settle: () => Promise<void>) {
+    create({ manifest: long }).engine.start();
+    FakeObserver.instances[0]!.intersect();
+    await settle();
+    let from = 0;
+    for (const stop of stops) {
+      await sweep(from, stop, settle);
+      from = stop;
+    }
+  }
+
+  describe("in Chromium (Blob.size)", () => {
+    let fetched: number[];
+    let bytes: number;
+    const device = (deviceMemory?: unknown) =>
+      vi.stubGlobal("navigator", { userAgentData: { brands: [{ brand: "Chromium", version: "142" }] }, deviceMemory });
+    beforeEach(() => {
+      fetched = [];
+      bytes = 1000;
+      device(undefined);
+      vi.stubGlobal("fetch", async (url: string) => {
+        fetched.push(at(url));
+        return { ok: true, blob: async () => ({ url, size: bytes }) };
+      });
+      vi.stubGlobal("createImageBitmap", async () => ({ close() {} }));
+    });
+    async function settle() {
+      let seen = -1;
+      for (let i = 0, still = 0; i < 2000 && still < 3; i++) {
+        flushFrames();
+        await tick();
+        still = fetched.length === seen ? still + 1 : 0;
+        seen = fetched.length;
+      }
+    }
+
+    it("keeps every light frame of a whole sweep, so going back downloads nothing again", async () => {
+      await visit([1799, 0], settle);
+      expect(fetched).toContain(900);
+      expect(again(fetched)).toEqual([]);
+    });
+
+    it("keeps heavy frames within 600 of the position, as before the budget", async () => {
+      bytes = 1_000_000; // 64 fit in 64 MB
+      await visit([540, 0], settle);
+      expect(fetched).toContain(700);
+      expect(again(fetched)).toEqual([]);
+    });
+
+    it("lets go of heavy frames further than 600 past the budget, except the coarse pass, and downloads them again", async () => {
+      bytes = 1_000_000;
+      await visit([1200, 0], settle);
+      expect(again(fetched)).toContain(1);
+      expect(again(fetched).filter((frame) => frame % 30 === 0)).toEqual([]); // the coarse pass stays
+    });
+
+    it.each([
+      [undefined, false],
+      [0, false],
+      [8, false],
+      [1, true],
+    ])("with deviceMemory %s, 50 KB frames of a sweep to frame 1500 are downloaded again: %s", async (memory, refetches) => {
+      device(memory);
+      bytes = 50_000; // the 900 frames further than 600 from frame 1500: 45 MB, under 64 MB, over 16 MB
+      await visit([1500, 0], settle);
+      expect(again(fetched).length > 0).toBe(refetches);
+    });
+  });
+
+  describe("with <img>", () => {
+    async function settle() {
+      for (let i = 0; i < 5000 && (i < 3 || FakeImage.pending.size > 0); i++) {
+        for (const entry of [...FakeImage.pending.values()]) entry.resolve();
+        flushFrames();
+        await tick();
+      }
+    }
+    const downloads = () => FakeImage.downloads.map(at);
+
+    it("without any known size, still lets go of frames further than 600", async () => {
+      await visit([1200, 0], settle);
+      expect(again(downloads())).toContain(1);
+    });
+
+    it("measures frames with their resource timing and keeps light ones", async () => {
+      const original = Object.getOwnPropertyDescriptor(performance, "getEntriesByName");
+      Object.defineProperty(performance, "getEntriesByName", {
+        configurable: true,
+        value: (name: string, type?: string) => (type === "resource" && /f-\d+/.test(name) ? [{ encodedBodySize: 1000 }] : []),
+      });
+      onTestFinished(() => {
+        if (original) Object.defineProperty(performance, "getEntriesByName", original);
+        else delete (performance as { getEntriesByName?: unknown }).getEntriesByName;
+      });
+      await visit([1200, 0], settle);
+      expect(downloads()).toContain(900);
+      expect(again(downloads())).toEqual([]);
+    });
   });
 });
