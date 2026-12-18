@@ -1,13 +1,13 @@
 # Faithful fluidity benchmark and top-tier smoothness
-Branch perf/fluidity from main 8aa977f (renamed from perf/jump-latency, no commits).
+Branch perf/fluidity from main 8aa977f (renamed from perf/jump-latency).
 
 ## Specs
 - S1: "El benchmark debe ser 100% lo que suceda, es decir tenemos que ser fiables al 100%"
 - S2: "Debemos de optimizarlo al tope de gama para basicametne que los usuarios sientan que es lo mas fluido posible y facil de utilizar"
 
 ## Tasks
-- [x] T1 S1 Benchmark records what is on screen against what the engine and the scroll ask for, per frame, in every browser; separates easing from stalls; quantifies its own overhead · worker · checked
-- [ ] T2 S2 Reverse decoding: screen on the engine's frame as often in reverse as forward, measured before/after · worker · pending
+- [x] T1 S1 Benchmark records what is on screen against what the engine and the scroll ask for, per frame, in every browser; separates easing from stalls; quantifies its own overhead · worker · b02b087
+- [ ] T2 S2 Reverse decoding: screen on the engine's frame as often in reverse as forward, measured before/after · worker · in progress
 - [ ] T3 S2 Adaptive smoothing: keep 80 ms on slow movement, cut lag on fast scroll and long jumps, measured before/after · worker · pending
 
 ## Log
@@ -22,3 +22,5 @@ Branch perf/fluidity from main 8aa977f (renamed from perf/jump-latency, no commi
   - WebKit showed 1 sample of a frame outside the asked range on jumps (nearest-decoded fallback); made report-only, flicker-back check kept.
 - L6: User chose "Suavizado adaptativo (recomendado)": "Mantener los 80 ms en movimientos lentos, que se ven suaves, y reducir el retraso cuando el scroll es rápido o el salto es largo. Se mide el retraso antes y después." Reverse decoding fix approved as invisible to the feel.
 - L7: Final benchmark passed in Chromium, Firefox and WebKit; performance.spec.mjs 2 passed. Extra finding: WebKit still refetches on reverse (523 requests) and jumps (760), while Chromium and Firefox refetch none. The byte budget from PR #40 needs a known size; WebKit likely reports no encodedBodySize here, so the 600-frame fallback applies. Investigate in T2.
+- L8: "Dale, continua donde lo dejamos". Resumed on b02b087. T2 worker stopped at HTTP 429 before any edits. Earlier browser callback medians do not establish zero probe cost. Off-target distance is unsigned, not necessarily lag.
+- L9: Isolated Chromium warm-cache control: forward 81.8%, reverse 18.1%, second forward 16.8%, second reverse 16.7%. Not direction-specific. WebKit encodedBodySize for the same WebP was 8476 over loopback HTTP vs 0 with route.fulfill. A full HTTP control gave 0 refetches on reverse and jumps. Use loopback for the comparison.

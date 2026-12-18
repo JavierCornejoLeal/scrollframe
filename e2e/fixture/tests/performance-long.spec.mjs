@@ -12,6 +12,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -217,18 +218,31 @@ test("a two-minute sequence (1200 frames, 640x360) stays correct and bounded thr
   // Frame requests as the engine makes them (route) and as the browser completes them.
   const [requests, delivered, inFlight] = [[], [], new Set()];
   let [overlaps, failed] = [0, 0];
-  await page.route("**/__long/**", async (route) => {
-    const { pathname } = new URL(route.request().url());
-    if (pathname === "/__long/") return route.fulfill({ contentType: "text/html", body: PAGE });
-    if (pathname === "/__long/core.js") return route.fulfill({ contentType: "text/javascript", body: CORE });
-    const match = pathname.match(FRAME_RE);
-    if (!match) return route.fulfill({ status: 404 });
+  // WebKit reports zero encodedBodySize for intercepted responses, which
+  // changes the engine's retention policy. Use real same-origin HTTP instead.
+  const server = createServer((request, response) => {
+    const send = (type, body) => {
+      response.writeHead(200, {
+        "Content-Type": type, "Content-Length": Buffer.byteLength(body), "Cache-Control": "no-store",
+      });
+      response.end(body);
+    };
+    const path = request.url;
+    if (path === "/__long/") return send("text/html", PAGE);
+    if (path === "/__long/core.js") return send("text/javascript", CORE);
+    const match = path.match(FRAME_RE);
+    if (!match) return response.writeHead(404).end();
     const index = Number(match[1]);
     if (inFlight.has(index)) overlaps++;
     inFlight.add(index);
     requests.push({ index, bytes: frames[index].length });
-    return route.fulfill({ contentType: "image/webp", body: frames[index] }).catch(() => {}); // page closed
+    send("image/webp", frames[index]);
   });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  page.once("close", () => server.close());
   const completed = (ok) => (request) => {
     const match = request.url().match(FRAME_RE);
     if (!match) return;
@@ -287,18 +301,18 @@ test("a two-minute sequence (1200 frames, 640x360) stays correct and bounded thr
     for (const [run, endpoint] of steps) {
       const from = await shown();
       const t0 = await run();
-      await expect.poll(shown, { message: `${name}: frame ${endpoint} on screen` }).toBe(endpoint);
-      expect(await target(), `${name}: engine target`).toBe(endpoint);
-      // The canvas can update between rAF samples. Wait for the endpoint in the recording too,
-      // rather than silently using an earlier sample as the endpoint.
+      // A fallback can show the final frame before easing reaches it. Require
+      // the canvas and engine to agree in the same recorded animation frame.
       await page.waitForFunction(([start, end]) => {
-        const last = window.__long.changes.at(-1);
-        return last?.frame === end && last.t >= start;
+        const last = window.__long.samples.at(-1);
+        return last?.shown === end && last.engine === end && last.t >= start;
       }, [t0, endpoint]);
+      expect(await shown(), `${name}: frame on screen`).toBe(endpoint);
+      expect(await target(), `${name}: engine target`).toBe(endpoint);
       const recorded = await page.evaluate((start) => ({
         rafs: window.__long.rafs.filter((r) => r >= start),
         samples: window.__long.samples.filter((s) => s.t >= start),
-        settledAt: window.__long.changes.at(-1).t,
+        settledAt: window.__long.samples.find((s) => s.t >= window.__long.changes.at(-1).t && s.shown === s.engine).t,
       }), t0);
       const { settledAt } = recorded;
       const step = analyseStep(recorded.samples.filter((s) => s.t <= settledAt), { t0, from, endpoint });
@@ -352,7 +366,7 @@ test("a two-minute sequence (1200 frames, 640x360) stays correct and bounded thr
     });
   }
 
-  await page.goto("/__long/");
+  await page.goto(`http://127.0.0.1:${server.address().port}/__long/`);
   await page.waitForFunction(() => window.__long);
   await page.evaluate(() => window.__long.sample());
   const startup = await measure("startup", [[() => page.evaluate(() => window.__long.start()), 0]]);
@@ -400,7 +414,7 @@ test("a two-minute sequence (1200 frames, 640x360) stays correct and bounded thr
       changesAgainstDirection: "visible changes that move back against the step's direction (flicker)",
       shownNotAskedSamples: "samples showing a frame outside [frame before the input, furthest frame the engine asked for so far]",
       overhead: "rafMs of the forward sweep span (input to the last scroll) with per-frame canvas readback (instrumented) and without it (bare, a later network-warm pass)",
-      "network.*Bytes": "compressed WebP bodies of frame URLs requested (route) or completed (requestfinished) from the phase start until its downloads settle",
+      "network.*Bytes": "compressed WebP bodies of frame URLs requested (HTTP server) or completed (requestfinished) from the phase start until its downloads settle",
       "bitmaps.*": bitmapPath ? `decoded ImageBitmaps alive at once, bytes = width x height x 4; frames = bytes / ${FRAME_BYTES}; peak within the phase` : `null: ${NO_BITMAPS}`,
     },
     phases,
