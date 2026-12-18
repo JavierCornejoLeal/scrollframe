@@ -30,8 +30,13 @@ const EAGER_FRAMES = 300;
 const COARSE_FRAMES = 60;
 const NEAR_AHEAD = 180;
 const NEAR_BEHIND = 60;
-/** A long sequence lets go of downloaded frames further than this, except the coarse pass. */
+/** A long sequence always keeps downloaded frames within this distance of the position, and the coarse pass. */
 const KEEP_DOWNLOADED = 600;
+/**
+ * Compressed bytes of further downloaded frames a long sequence also keeps with 4 GB or more (scaled
+ * down like DECODED_BYTES), nearest to the position first. None when no frame size is known.
+ */
+const DOWNLOADED_BYTES = 64_000_000;
 /**
  * Until the scroll moves, a sequence of more than COARSE_FRAMES (and up to EAGER_FRAMES) frames only
  * downloads every STARTUP_STRIDE-th frame, the last and where it stands, then every REFINED_STRIDE-th
@@ -105,6 +110,27 @@ function decodesOffThread(url: string): boolean {
 
 const release = (frame: Frame) => (frame as ImageBitmap).close?.();
 
+/** Share of the full memory budgets this device gets: deviceMemory over 4 GB, or all of it when unknown. */
+function memoryCapacity(): number {
+  const memory = (navigator as Navigator & { deviceMemory?: unknown }).deviceMemory;
+  return typeof memory === "number" && memory > 0 ? Math.min(memory / FULL_MEMORY_GB, 1) : 1;
+}
+
+/**
+ * Compressed bytes of a downloaded frame: Blob.size, or for <img> the resource timing of its url
+ * (0 when unknown: another origin without Timing-Allow-Origin, or a full timing buffer).
+ */
+function compressedBytes(frame: HTMLImageElement | Blob): number {
+  if (!("src" in frame)) return frame.size || 0;
+  if (typeof performance === "undefined" || typeof performance.getEntriesByName !== "function") return 0;
+  try {
+    const entries = performance.getEntriesByName(new URL(frame.src, location.href).href, "resource");
+    return (entries[entries.length - 1] as PerformanceResourceTiming | undefined)?.encodedBodySize || 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** Progress is exposed to CSS so overlays can animate without re-rendering any framework. */
 export const PROGRESS_CSS_VAR = "--sf-progress";
 
@@ -154,6 +180,11 @@ export class ScrollSequence {
   private set: FrameSet;
   /** Downloaded, still compressed. */
   private frames: (HTMLImageElement | Blob | null)[] = [];
+  /** Compressed bytes of each downloaded frame; 0 when unknown. */
+  private sizes: number[] = [];
+  /** Sum and count of every known size, to estimate the unknown ones. */
+  private knownBytes = 0;
+  private knownCount = 0;
   private offThread = false;
   private downloaded = 0;
   private queue: number[] = [];
@@ -317,6 +348,9 @@ export class ScrollSequence {
 
   private releaseFrames(): void {
     this.frames = [];
+    this.sizes = [];
+    this.knownBytes = 0;
+    this.knownCount = 0;
     this.downloaded = 0;
     this.queue = [];
     this.requested.clear();
@@ -329,10 +363,8 @@ export class ScrollSequence {
 
   /** How many decoded frames fit the memory budget of this device and frame set. */
   private get decodeLimit(): number {
-    const memory = (navigator as Navigator & { deviceMemory?: unknown }).deviceMemory;
-    const capacity = typeof memory === "number" && memory > 0 ? Math.min(memory / FULL_MEMORY_GB, 1) : 1;
     const frameBytes = this.set.width * this.set.height * 4;
-    return clamp(Math.floor((DECODED_BYTES * capacity) / frameBytes), MIN_DECODED, MAX_DECODED);
+    return clamp(Math.floor((DECODED_BYTES * memoryCapacity()) / frameBytes), MIN_DECODED, MAX_DECODED);
   }
 
   private readonly schedule = (): void => {
@@ -474,7 +506,10 @@ export class ScrollSequence {
       if (order[order.length - 1] !== frameCount - 1) order.push(frameCount - 1);
       this.coarse = new Set(order);
     }
-    if (this.frames.length !== frameCount) this.frames = new Array(frameCount).fill(null);
+    if (this.frames.length !== frameCount) {
+      this.frames = new Array(frameCount).fill(null);
+      this.sizes = new Array(frameCount).fill(0);
+    }
     this.queue = order.filter((index) => this.frames[index] == null && !this.requested.has(index));
   }
 
@@ -518,6 +553,12 @@ export class ScrollSequence {
         if (frame) {
           this.frames[index] = frame;
           this.downloaded++;
+          const bytes = compressedBytes(frame);
+          this.sizes[index] = bytes;
+          if (bytes > 0) {
+            this.knownBytes += bytes;
+            this.knownCount++;
+          }
           // A download that works after the retries ran out means the server is back: the
           // budget starts again, so what failed during an outage is not left as a hole.
           if (this.failed.size > 0 && this.retries >= RETRY_DELAYS_MS.length && this.retryTimer === undefined) {
@@ -600,10 +641,7 @@ export class ScrollSequence {
         this.decoding.delete(index);
         // Downloaded again and retried like a failed download, within the same budget, so a
         // passing failure (memory pressure, an evicted cache entry) leaves no hole.
-        if (this.frames[index]) {
-          this.frames[index] = null;
-          this.downloaded--;
-        }
+        if (this.frames[index]) this.forget(index);
         this.failed.add(index);
         if (this.requested.size === 0) this.scheduleRetry();
         this.schedule();
@@ -627,14 +665,32 @@ export class ScrollSequence {
     }
   }
 
+  private forget(index: number): void {
+    this.frames[index] = null;
+    this.sizes[index] = 0;
+    this.downloaded--;
+  }
+
+  /**
+   * A long sequence always keeps the coarse pass, the frames within KEEP_DOWNLOADED of the position
+   * and what the decode window uses; of the further ones, the nearest within the DOWNLOADED_BYTES
+   * budget, a frame of unknown size counting as the average of the known ones.
+   */
   private trimDownloads(): void {
     if (this.frames.length <= EAGER_FRAMES || Math.abs(this.target - this.trimmedAt) < NEAR_BEHIND) return;
     this.trimmedAt = this.target;
+    const further: number[] = [];
     this.frames.forEach((frame, index) => {
-      if (!frame || this.coarse.has(index) || Math.abs(index - this.target) <= KEEP_DOWNLOADED) return;
-      this.frames[index] = null;
-      this.downloaded--;
+      if (!frame || this.coarse.has(index) || this.wanted.has(index) || this.decoding.has(index)) return;
+      if (Math.abs(index - this.target) > KEEP_DOWNLOADED) further.push(index);
     });
+    const average = this.knownCount > 0 ? this.knownBytes / this.knownCount : 0;
+    let budget = DOWNLOADED_BYTES * memoryCapacity();
+    further.sort((a, b) => Math.abs(a - this.target) - Math.abs(b - this.target));
+    for (const index of further) {
+      budget -= this.sizes[index] || average;
+      if (average === 0 || budget < 0) this.forget(index);
+    }
   }
 }
 

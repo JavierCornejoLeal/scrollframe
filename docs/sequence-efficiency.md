@@ -59,7 +59,7 @@ Read `performance-long.json` in the Playwright report. Each phase records:
 
 - **Frame changes:** a binary marker in the canvas identifies the frame sampled on each animation callback. `frameChangeMs` includes input to first change and gaps between changes through the target. `jankOver50Ms` counts intervals longer than 50 ms. Compare with `rafMs` and `rafOver50Ms` to distinguish a repeated image from a delayed browser callback. These are instrumented canvas samples, not physical display timestamps. Readback itself adds overhead.
 - **Memory:** `peakLiveBytes` estimates open decoded bitmaps (width × height × 4), not heap, GPU or process memory. `decoded` includes repeated decodes. Teardown must release every bitmap.
-- **Transfer:** `requestedBytes` and `deliveredBytes` count compressed frame bodies requested and completed during each phase, including time for downloads to settle. They exclude HTTP overhead. Revisiting a distant frame can trigger another download after eviction.
+- **Transfer:** `requestedBytes` and `deliveredBytes` count compressed frame bodies requested and completed during each phase, including time for downloads to settle. They exclude HTTP overhead. Revisiting a frame downloads it again only after it was let go: frames within 600 of the position and the coarse pass are always kept, and up to 64 MB of further compressed frames (scaled down below 4 GB of device memory), nearest first.
 
 Compare runs on the same host. Timing distributions are diagnostic, not CI limits. The test checks target frames, minimum visible changes, bounded bitmap memory, request invariants and cleanup.
 
