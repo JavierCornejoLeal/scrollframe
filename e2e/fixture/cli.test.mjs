@@ -167,13 +167,21 @@ test("Ctrl+C during --force keeps the previous sequence and exits by the signal"
 
     const bin = join(import.meta.dirname, "node_modules/@scrollframe/cli/dist/cli.js");
     const child = spawn(process.execPath, [bin, VIDEO, "--out", out, "--frames", "60", "--force"], { stdio: "ignore" });
-    const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
-    while (!readdirSync(out).some((entry) => entry.startsWith(".scrollframe-new-"))) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    let running = true;
+    const exited = new Promise((resolve) =>
+      child.once("exit", (code, signal) => {
+        running = false;
+        resolve({ code, signal });
+      }),
+    );
+    // Signal mid-encode, once the first frames are in staging: the moment the cleanup used to race.
+    const encoding = () =>
+      readdirSync(out, { recursive: true }).some((entry) => /^\.scrollframe-new-[^/\\]+[/\\].+\.webp$/.test(entry));
+    while (running && !encoding()) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(running, "the CLI exited before writing any frame");
     child.kill("SIGINT");
     assert.deepEqual(await exited, { code: null, signal: "SIGINT" });
+    // Writes still in flight at exit would land now.
     await new Promise((resolve) => setTimeout(resolve, 300));
 
     assert.deepEqual(listing(), before);
