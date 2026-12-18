@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { PROGRESS_CSS_VAR, ScrollSequence, parseManifest, type ScrollSequenceOptions } from "../src/index.js";
 
 const manifest = parseManifest({
@@ -1085,15 +1085,90 @@ describe("decoded memory", () => {
     expect(drawn().index).toBe(target);
   });
 
-  it("looks further ahead while the scroll moves", async () => {
+  /** Milliseconds between animation frames in these tests, and the decode time every bitmap measures. */
+  const FRAME_MS = 1000 / 60;
+  const DECODE_MS = 20;
+  /**
+   * Bitmaps are held until `complete()`, which finishes all of them at once after exactly DECODE_MS,
+   * so the engine's decode cost stays DECODE_MS. Records each decode with the frame on screen then.
+   */
+  function holdDecodes() {
+    let clock = 0;
+    const held: (() => void)[] = [];
+    const requests: { index: number; ahead: number }[] = [];
+    const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    onTestFinished(() => now.mockRestore());
+    const make = createImageBitmap as unknown as (blob: { url: string }) => Promise<Bitmap>;
+    vi.stubGlobal("createImageBitmap", (blob: { url: string }) => {
+      requests.push({ index: index(blob.url), ahead: index(blob.url) - target });
+      return new Promise((resolve) => held.push(() => resolve(make(blob))));
+    });
+    const complete = async () => {
+      clock += DECODE_MS;
+      for (const finish of held.splice(0)) finish();
+      await tick();
+    };
+    return { requests, complete };
+  }
+
+  it("decodes past the six-frame resting window, measured from where the moving window starts", async () => {
+    const { requests, complete } = holdDecodes();
     start({ smoothing: 80 });
-    await settle();
-    const before = bitmaps.length;
-    scrollTo(1);
-    await settle(80);
-    expect(bitmaps.slice(before).some(({ ahead }) => ahead > 5)).toBe(true);
+    for (let i = 0; i < 20; i++) {
+      await complete();
+      flushFrames();
+    }
+    requests.length = 0;
+    let previous = target;
+    let step = 0; // the most frames the scroll moved in one animation frame
+    for (let k = 1; k <= 120; k++) {
+      scrollTo(Math.min(k / 118, 1)); // about half a frame per animation frame
+      flushFrames();
+      step = Math.max(step, Math.abs(target - previous));
+      previous = target;
+      await complete();
+    }
+    // The window starts where the scroll is predicted after one decode: at most `lead` frames ahead.
+    const lead = Math.round((step / FRAME_MS) * DECODE_MS);
+    expect(step).toBe(1);
+    expect(Math.max(...requests.map(({ ahead }) => ahead))).toBeGreaterThanOrEqual(lead + 6);
+    for (let i = 0; i < 40; i++) {
+      await complete();
+      flushFrames();
+    }
     expect(open().length).toBeLessThanOrEqual(14);
     expect(drawn().index).toBe(59);
+  });
+
+  it("draws its way forward and back with delayed bitmaps, and settles on each end", async () => {
+    const { complete } = holdDecodes();
+    start({ smoothing: 80 });
+    for (let i = 0; i < 20; i++) {
+      await complete();
+      flushFrames();
+    }
+    async function trace(from: number, to: number) {
+      const first = drawImage.mock.calls.length;
+      for (let k = 1; k <= 40; k++) {
+        scrollTo(from + ((to - from) * k) / 40);
+        flushFrames();
+        if (k % 3 === 0) await complete(); // bitmaps land three animation frames late
+        else await tick();
+      }
+      for (let i = 0; i < 40; i++) {
+        await complete();
+        flushFrames();
+      }
+      const indices = drawImage.mock.calls.slice(first).map(([bitmap]) => (bitmap as Bitmap).index);
+      return { distinct: new Set(indices).size, end: drawn().index };
+    }
+    const forward = await trace(0, 1);
+    const reverse = await trace(1, 0);
+    // Each direction shows two thirds of the 60 frames on the way, not a few jumps, and ends on its last frame.
+    expect(forward.distinct).toBeGreaterThanOrEqual(40);
+    expect(reverse.distinct).toBeGreaterThanOrEqual(40);
+    expect(forward.end).toBe(59);
+    expect(reverse.end).toBe(0);
   });
 
   it("frees every bitmap of the old frame set and keeps fewer of a larger one", async () => {
