@@ -1,5 +1,5 @@
 # Faithful fluidity benchmark and top-tier smoothness
-Branch perf/fluidity from main 8aa977f (renamed from perf/jump-latency).
+Benchmark: perf/fluidity from main 8aa977f. Engine: perf/frame-prediction from f1e52a1.
 
 ## Specs
 - S1: "El benchmark debe ser 100% lo que suceda, es decir tenemos que ser fiables al 100%"
@@ -7,7 +7,7 @@ Branch perf/fluidity from main 8aa977f (renamed from perf/jump-latency).
 
 ## Tasks
 - [x] T1 S1 Benchmark records what is on screen against what the engine and the scroll ask for, per frame, in every browser; separates easing from stalls; quantifies its own overhead · worker · b02b087
-- [ ] T2 S2 Reverse decoding: screen on the engine's frame as often in reverse as forward, measured before/after · worker · in progress
+- [x] T2 S2 Reverse decoding: screen on the engine's frame as often in reverse as forward, measured before/after · worker · commit pending
 - [ ] T3 S2 Adaptive smoothing: keep 80 ms on slow movement, cut lag on fast scroll and long jumps, measured before/after · worker · pending
 
 ## Log
@@ -24,3 +24,13 @@ Branch perf/fluidity from main 8aa977f (renamed from perf/jump-latency).
 - L7: Final benchmark passed in Chromium, Firefox and WebKit; performance.spec.mjs 2 passed. Extra finding: WebKit still refetches on reverse (523 requests) and jumps (760), while Chromium and Firefox refetch none. The byte budget from PR #40 needs a known size; WebKit likely reports no encodedBodySize here, so the 600-frame fallback applies. Investigate in T2.
 - L8: "Dale, continua donde lo dejamos". Resumed on b02b087. T2 worker stopped at HTTP 429 before any edits. Earlier browser callback medians do not establish zero probe cost. Off-target distance is unsigned, not necessarily lag.
 - L9: Isolated Chromium warm-cache control: forward 81.8%, reverse 18.1%, second forward 16.8%, second reverse 16.7%. Not direction-specific. WebKit encodedBodySize for the same WebP was 8476 over loopback HTTP vs 0 with route.fulfill. A full HTTP control gave 0 refetches on reverse and jumps. Use loopback for the comparison.
+- L10: HTTP benchmark f1e52a1 requires simultaneous engine and canvas arrival; baseline reverse shares 0.168 / 0.395 / 0.256 (Chromium, Firefox, WebKit). First prediction trial 0.986 / 0.994 / 0.721, but WebKit had three wrong-direction changes on jumps. Preserve the flicker assertion.
+- L11: WebKit HTTP trace: scroll 34→41, engine 20→23, canvas 33→23. Rejecting ahead-of-target fallback during easing passed 588 tests and all three browser checks. Reverse shares 0.986 / 0.991 / 0.713, but WebKit distinct frames 136 vs 160; investigate before keeping.
+- L12: WebKit isolated experiments: shifting prediction one frame earlier yielded 134–138 distinct reverse images, and triggering prediction earlier yielded 130–132. Neither variant retained.
+- L13: WebKit probe putting the current target first in the decode window when moving and not on screen: reverse on-target 0.60-0.64 with 152-155 distinct frames (vs guard-only 0.713/136, base 0.256/160); jumps 146-152 distinct; 0 flicker. Being implemented with a unit test; all-browser comparison pending.
+- L14: Final T2 candidate (prediction + draw guard + current frame first), 2 runs × 3 browsers, all passed; full browser suite 90 passed, 10 skipped; core 9250/9300 B gzip; 589 unit tests.
+  Before (f1e52a1) → after, on-target share forward / reverse / jumps:
+  - Chromium 0.813 / 0.168 / 0.514 → 0.944-0.958 / 0.958-0.979 / 0.605
+  - Firefox 1.0 / 0.395 / 0.637 → 0.997-1.0 / 0.991-0.994 / 0.827-0.832
+  - WebKit 0.808 / 0.256 / 0.605 → 0.819-0.836 / 0.645-0.657 / 0.656-0.668
+  Distinct reverse frames: Chromium 134 → 133-134, Firefox 315 → 313-314, WebKit 160 → 155-157. Jump settle unchanged. 0 stalls over 50 ms, 0 backward flicker. Chromium forward decodes 1102 → 1163-1170.
