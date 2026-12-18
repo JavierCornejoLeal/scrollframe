@@ -598,6 +598,8 @@ describe("fluid scrolling", () => {
     expect(new Set(FakeImage.decoded).size).toBeLessThan(40);
     scrollTo(0.5);
     await settle();
+    await downloadAll();
+    await settle();
     expect(at((drawImage.mock.calls.at(-1)![0] as FakeImage).src)).toBe(120);
   });
 
@@ -625,6 +627,214 @@ describe("fluid scrolling", () => {
     await settle();
     expect(FakeImage.requests.map(at)).toContain(901);
     expect(at((drawImage.mock.calls.at(-1)![0] as FakeImage).src)).toBe(901);
+  });
+
+  const short = (frameCount: number) => parseManifest({ ...manifest, frameCount, padding: 4 });
+  /** Every `stride`-th frame, the last and the one at `from`. */
+  const startup = (frameCount: number, from = 0, stride = 4) =>
+    [...Array(frameCount).keys()].filter((i) => i % stride === 0 || i === frameCount - 1 || i === from);
+  const sorted = (urls: string[]) => urls.map(at).sort((a, b) => a - b);
+  const drawn = () => at((drawImage.mock.calls.at(-1)![0] as FakeImage).src);
+
+  it.each([61, 120, 240, 300])("a sequence of %i frames downloads every 4th frame, the last and the start until the scroll moves", async (frameCount) => {
+    create({ manifest: short(frameCount) }).engine.start();
+    FakeObserver.instances[0]!.intersect();
+    await downloadAll();
+    await settle();
+    await downloadAll();
+    expect({ frameCount, requests: FakeImage.requests.length }).toEqual({ frameCount, requests: startup(frameCount).length });
+    expect(sorted(FakeImage.requests)).toEqual(startup(frameCount));
+    expect(drawn()).toBe(0);
+  });
+
+  it("once the scroll moves, a short sequence downloads where it goes first, then every frame", async () => {
+    create({ manifest: short(240) }).engine.start();
+    FakeObserver.instances[0]!.intersect();
+    await downloadAll();
+    await settle();
+    const before = FakeImage.requests;
+    FakeImage.requests = [];
+    scrollTo(0.5);
+    flushFrames();
+    // 120 came with the startup frames: the first missing ones around it come first.
+    expect(FakeImage.requests.map(at)).toEqual([121, 119, 122, 118, 123, 117]);
+    for (let i = 0; i < 4; i++) {
+      await downloadAll();
+      await settle();
+    }
+    expect(sorted([...before, ...FakeImage.requests])).toEqual([...Array(240).keys()]);
+    expect(drawn()).toBe(120);
+  });
+
+  it("a short sequence restored halfway down downloads around where it stands and shows that exact frame", async () => {
+    rect.top = -1010; // frame 121, between the startup frames
+    create({ manifest: short(240) }).engine.start();
+    FakeObserver.instances[0]!.intersect();
+    await downloadAll();
+    await settle();
+    expect(sorted(FakeImage.requests)).toEqual(startup(240, 121));
+    expect(drawn()).toBe(121);
+  });
+
+  it("a sequence of up to 60 frames still downloads every frame without waiting for the scroll", async () => {
+    create({ manifest: short(60) }).engine.start();
+    FakeObserver.instances[0]!.intersect();
+    await downloadAll();
+    expect(sorted(FakeImage.requests)).toEqual([...Array(60).keys()]);
+  });
+
+  it("a short sequence keeps the same startup frames across a resize and a retry", async () => {
+    create({ manifest: short(240) }).engine.start();
+    FakeObserver.instances[0]!.intersect();
+    setViewport(1440);
+    window.dispatchEvent(new Event("resize"));
+    for (let i = 0; i < 100 && FakeImage.pending.size > 0; i++) {
+      for (const entry of [...FakeImage.pending.values()]) entry.reject(new Error("offline"));
+      await tick();
+    }
+    const desktop = FakeImage.requests.filter((url) => url.startsWith("/seq/d/"));
+    expect(sorted(desktop)).toEqual(startup(240));
+    FakeImage.requests = [];
+    window.dispatchEvent(new Event("online"));
+    await downloadAll();
+    expect(sorted(FakeImage.requests)).toEqual(startup(240));
+  });
+
+  describe("progressive preload of 61–300 frames", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const flush = () => vi.advanceTimersByTimeAsync(0);
+    async function settleAll(answer: "resolve" | "reject" = "resolve") {
+      for (let i = 0; i < 5000 && FakeImage.pending.size > 0; i++) {
+        for (const entry of [...FakeImage.pending.values()]) entry[answer](new Error("offline"));
+        await flush();
+        flushFrames();
+      }
+    }
+    const observer = () => FakeObserver.instances[0]!;
+    // The latest entry wins, also when the observer queued an older one.
+    const leave = () => observer().callback([{ isIntersecting: true }, { isIntersecting: false }]);
+    const count = (index: number) => FakeImage.requests.filter((url) => at(url) === index).length;
+
+    it("refines to every 2nd frame after 2.5 s near, then downloads every frame once on scroll", async () => {
+      create({ manifest: short(240) }).engine.start();
+      observer().intersect();
+      await settleAll();
+      expect(sorted(FakeImage.requests)).toEqual(startup(240));
+      await vi.advanceTimersByTimeAsync(2499);
+      expect(FakeImage.requests).toHaveLength(startup(240).length);
+      await vi.advanceTimersByTimeAsync(1);
+      await settleAll();
+      expect(sorted(FakeImage.requests)).toEqual(startup(240, 0, 2));
+      scrollTo(0.5);
+      flushFrames();
+      await settleAll();
+      expect(sorted(FakeImage.requests)).toEqual([...Array(240).keys()]);
+      expect(drawn()).toBe(120);
+    });
+
+    it("keeps every 4th frame ahead of the frames around a slow scroll", async () => {
+      create({ manifest: short(240) }).engine.start();
+      observer().intersect();
+      await flush();
+      scrollTo(0.5);
+      flushFrames();
+      await settleAll();
+      const first = startup(240).length;
+      expect(sorted(FakeImage.requests.slice(0, first))).toEqual(startup(240));
+      expect(FakeImage.requests.slice(first, first + 3).map(at)).toEqual([121, 119, 122]);
+      expect(sorted(FakeImage.requests)).toEqual([...Array(240).keys()]);
+    });
+
+    it("keeps filling evenly, not around the position, while the scroll moves fast", async () => {
+      create({ manifest: short(240), smoothing: 80 }).engine.start();
+      observer().intersect();
+      await settleAll();
+      flushFrames();
+      FakeImage.requests = [];
+      scrollTo(1);
+      flushFrames();
+      expect(FakeImage.requests.map(at)).toEqual([2, 6, 10, 14, 18, 22]);
+    });
+
+    it("starts no download out of the preload margin, then resumes without asking twice", async () => {
+      create({ manifest: short(240) }).engine.start();
+      observer().intersect();
+      await flush();
+      expect(FakeImage.requests).toHaveLength(6);
+      leave();
+      await settleAll(); // in flight when it left: they still arrive
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(FakeImage.requests).toHaveLength(6);
+      observer().intersect();
+      await settleAll();
+      expect(sorted(FakeImage.requests)).toEqual(startup(240));
+      await vi.advanceTimersByTimeAsync(2500);
+      await settleAll();
+      expect(sorted(FakeImage.requests)).toEqual(startup(240, 0, 2));
+    });
+
+    it("neither online nor a resize starts downloads out of the preload margin", async () => {
+      create({ manifest: short(240) }).engine.start();
+      observer().intersect();
+      await flush();
+      await settleAll("reject");
+      leave();
+      FakeImage.requests = [];
+      window.dispatchEvent(new Event("online"));
+      setViewport(1440);
+      window.dispatchEvent(new Event("resize"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(FakeImage.requests).toEqual([]);
+      observer().intersect();
+      await settleAll();
+      expect(FakeImage.requests.every((url) => url.startsWith("/seq/d/"))).toBe(true);
+      expect(sorted(FakeImage.requests)).toEqual(startup(240));
+    });
+
+    it("does not spend the retry backoff out of the preload margin", async () => {
+      create({ manifest: short(240) }).engine.start();
+      observer().intersect();
+      await flush();
+      await settleAll("reject"); // a retry in 1 s is pending
+      leave();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(count(0)).toBe(1);
+      observer().intersect();
+      for (let second = 0; second < 60; second++) {
+        await settleAll("reject");
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      // The three retries (1, 2 and 4 s) all ran after coming back.
+      expect(count(0)).toBe(4);
+    });
+
+    it("leaves no timer behind on destroy", async () => {
+      const { engine } = create({ manifest: short(240) });
+      engine.start();
+      observer().intersect();
+      await settleAll();
+      engine.destroy();
+      expect(vi.getTimerCount()).toBe(0);
+      FakeImage.requests = [];
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(FakeImage.requests).toEqual([]);
+    });
+
+    it.each([60, 301])("a sequence of %i frames keeps downloading out of the preload margin, with no refinement timer", async (frameCount) => {
+      create({ manifest: short(frameCount) }).engine.start();
+      observer().intersect();
+      await flush();
+      leave();
+      await settleAll();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(FakeImage.requests.length).toBe(frameCount === 60 ? 60 : new Set(FakeImage.requests).size);
+      expect(FakeImage.requests.length).toBeGreaterThan(6);
+    });
   });
 });
 
@@ -777,5 +987,151 @@ describe("off-thread decoding in Chromium", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("decoded memory", () => {
+  /** 1296x2160 (11.2 MB decoded) below 768 px, 3840x2160 (33.2 MB) above. */
+  const tall = (frameCount = 60) =>
+    parseManifest({
+      ...manifest,
+      frameCount,
+      padding: 4,
+      sets: [
+        { name: "mobile", maxViewportWidth: 767, width: 1296, height: 2160, dir: "m" },
+        { name: "desktop", maxViewportWidth: null, width: 3840, height: 2160, dir: "d" },
+      ],
+    });
+  const index = (url: string) => Number(/f-(\d+)/.exec(url)![1]);
+  type Bitmap = { index: number; set: string; ahead: number; closed: boolean; close(): void };
+  let bitmaps: Bitmap[];
+  let peak: number;
+  let target: number;
+  let allow: (frame: number) => boolean;
+  const open = () => bitmaps.filter((bitmap) => !bitmap.closed);
+  const drawn = () => drawImage.mock.calls.at(-1)![0] as Bitmap;
+  const device = (deviceMemory?: unknown) =>
+    vi.stubGlobal("navigator", { userAgentData: { brands: [{ brand: "Chromium", version: "142" }] }, deviceMemory });
+
+  beforeEach(() => {
+    bitmaps = [];
+    peak = 0;
+    target = -1;
+    allow = () => true;
+    device(undefined);
+    vi.stubGlobal("fetch", async (url: string) =>
+      allow(index(url)) ? { ok: true, blob: async () => ({ url }) } : { ok: false, status: 404 },
+    );
+    vi.stubGlobal("createImageBitmap", async (blob: { url: string }) => {
+      const frame = index(blob.url);
+      const bitmap: Bitmap = { index: frame, set: blob.url.split("/")[2]!, ahead: frame - target, closed: false, close() { this.closed = true; } };
+      bitmaps.push(bitmap);
+      peak = Math.max(peak, open().length);
+      return bitmap;
+    });
+  });
+
+  function start(extra: Partial<ScrollSequenceOptions> = {}) {
+    const { engine } = create({ manifest: tall(), onProgress: (_progress, frame) => (target = frame), ...extra });
+    engine.start();
+    FakeObserver.instances[0]!.intersect();
+    return engine;
+  }
+  async function settle(times = 60) {
+    for (let i = 0; i < times; i++) {
+      flushFrames();
+      await tick();
+    }
+  }
+  function scrollTo(progress: number) {
+    rect.top = -2000 * progress;
+    window.dispatchEvent(new Event("scroll"));
+  }
+
+  it.each([
+    [undefined, 14],
+    [8, 14],
+    [0, 14],
+    ["unknown", 14],
+    [2, 7],
+    [0.5, 6],
+  ])("with deviceMemory %s keeps %i decoded 1296x2160 frames and frees the rest", async (memory, limit) => {
+    device(memory);
+    const engine = start();
+    await settle();
+    for (let step = 1; step <= 10; step++) {
+      scrollTo(step / 10);
+      await settle(10);
+      expect(open().length).toBeLessThanOrEqual(limit);
+    }
+    await settle();
+    expect(open().length).toBe(limit);
+    expect(peak).toBeLessThanOrEqual(limit + 4); // four decodes in flight at most
+    expect(drawn().index).toBe(target); // the exact frame, not a neighbour
+    expect(drawn().closed).toBe(false);
+    engine.destroy();
+    expect(open()).toEqual([]);
+  });
+
+  it("decodes a shorter lookahead at rest than while the scroll moves", async () => {
+    start({ smoothing: 0 });
+    await settle();
+    const before = bitmaps.length;
+    scrollTo(0.5); // jumps there: no speed
+    await settle();
+    const resting = bitmaps.slice(before);
+    expect(resting.length).toBeGreaterThan(0);
+    expect(resting.every(({ ahead }) => ahead >= -3 && ahead <= 5)).toBe(true);
+    expect(drawn().index).toBe(target);
+  });
+
+  it("looks further ahead while the scroll moves", async () => {
+    start({ smoothing: 80 });
+    await settle();
+    const before = bitmaps.length;
+    scrollTo(1);
+    await settle(80);
+    expect(bitmaps.slice(before).some(({ ahead }) => ahead > 5)).toBe(true);
+    expect(open().length).toBeLessThanOrEqual(14);
+    expect(drawn().index).toBe(59);
+  });
+
+  it("frees every bitmap of the old frame set and keeps fewer of a larger one", async () => {
+    start();
+    await settle();
+    scrollTo(0.3);
+    await settle();
+    expect(open().length).toBeGreaterThan(6);
+    setViewport(1440);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect(bitmaps.filter(({ set }) => set === "m").every(({ closed }) => closed)).toBe(true);
+    scrollTo(0.6);
+    await settle();
+    expect(open().every(({ set }) => set === "d")).toBe(true);
+    expect(open().length).toBeLessThanOrEqual(6); // 160 MB / 33.2 MB, but never under 6
+    expect(drawn()).toMatchObject({ set: "d", index: target });
+  });
+
+  it("keeps far neighbours of a sparse sequence through reversals instead of decoding them again", async () => {
+    device(0.5); // at most 6 decoded
+    allow = (frame) => frame < 8 || frame >= 52; // nothing between 8 and 51 arrives
+    start();
+    await settle();
+    for (const progress of [0.5, 0.2, 0.8, 0.5]) {
+      scrollTo(progress); // rapid: one animation frame each
+      flushFrames();
+      await tick();
+    }
+    await settle();
+    const decodes = bitmaps.length;
+    for (let i = 0; i < 20; i++) {
+      window.dispatchEvent(new Event("scroll"));
+      await settle(5);
+    }
+    expect(bitmaps.length).toBe(decodes); // no decode-and-evict loop
+    expect(open().length).toBeLessThanOrEqual(6);
+    expect(open().map(({ index }) => index)).toEqual(expect.arrayContaining([7, 52]));
+    expect(drawn().index).toBe(52); // the nearest that arrived, at 22 from frame 30
   });
 });
