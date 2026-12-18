@@ -331,7 +331,10 @@ test("on a slow 5 Mbps link a sweep started mid-download draws and settles (1280
   await expect.poll(() => page.evaluate(() => window.__bitmaps.live)).toBe(0);
   const bitmaps = await page.evaluate(() => window.__bitmaps);
 
-  const report = { profile: SLOW, frames: FRAMES, totalBytes, atSweep, scrolled, network, changes, bitmaps: { ...bitmaps, peakFrames: +(bitmaps.peak / FRAME_BYTES).toFixed(2) }, timings };
+  // Routes can arrive during teardown. Keep the end-of-scroll metrics and check
+  // duplicates through cleanup using totals from the same observation.
+  const afterCleanup = phase();
+  const report = { profile: SLOW, frames: FRAMES, totalBytes, atSweep, scrolled, afterCleanup, network, changes, bitmaps: { ...bitmaps, peakFrames: +(bitmaps.peak / FRAME_BYTES).toFixed(2) }, timings };
   await testInfo.attach("performance-slow-network.json", { body: JSON.stringify(report, null, 2), contentType: "application/json" });
   console.log(`slow network benchmark: ${JSON.stringify(report)}`);
 
@@ -342,7 +345,8 @@ test("on a slow 5 Mbps link a sweep started mid-download draws and settles (1280
   // The sweep began on partial coverage: under the startup share delivered, nothing waited for the rest.
   expect(atSweep.finished).toBeGreaterThan(0);
   expect(atSweep.finished).toBeLessThan(FRAMES * BUDGET.initialShare);
-  expect(scrolled.unique).toBe(requests.length);
+  expect(scrolled.unique).toBe(scrolled.requests);
+  expect(afterCleanup.unique).toBe(afterCleanup.requests);
   // Frames still reach the screen in both directions; the endpoints settled above.
   expect(changes.forwardFrames).toBeGreaterThanOrEqual(BUDGET.minChanges);
   expect(changes.backwardFrames).toBeGreaterThanOrEqual(BUDGET.minChanges);

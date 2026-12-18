@@ -37,6 +37,8 @@ A second, separate test repeats the sweep on a simulated slow link: every frame 
 - fewer than 24 distinct frames reach the screen in either direction, or a sweep does not settle on the first or last frame within 60 seconds;
 - a frame is downloaded twice, live bitmaps exceed 16 frames, or any bitmap stays open after `destroy()`.
 
+The slow-link report counts frame requests twice: `scrolled` at the end of the sweep and `afterCleanup` after teardown. A request can reach the test server between those points. Each snapshot compares its own total with its own unique count, so a new frame is allowed but a duplicate still fails.
+
 The measurements and timings are attached to the Playwright report as `performance-benchmark.json` and `performance-slow-network.json`. Elapsed times include polling and are diagnostics only. Visible counts depend on runner speed; the 24-change floor catches severe stalls in both tests, not the relative 90% acceptance criterion below. Neither test compares one run against another; use the manual paired reference run above for that comparison. To run it alone in a prepared fixture:
 
 ```sh
