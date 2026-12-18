@@ -994,6 +994,9 @@ describe("off-thread decoding in Chromium", () => {
   });
 });
 
+// Hundreds of simulated animation frames: slow CI runners need more than the 5 s default.
+const SIMULATION_TIMEOUT_MS = 30_000;
+
 describe("decoded memory", () => {
   /** 1296x2160 (11.2 MB decoded) below 768 px, 3840x2160 (33.2 MB) above. */
   const tall = (frameCount = 60) =>
@@ -1208,7 +1211,7 @@ describe("decoded memory", () => {
     expect(reverse.onFrame).toBeGreaterThanOrEqual(0.9);
     expect(open().length).toBeLessThanOrEqual(14);
     expect(drawn().index).toBe(0);
-  });
+  }, SIMULATION_TIMEOUT_MS);
 
   it("on a fast sweep with slow decodes, decodes the engine's frame when it is not on screen", async () => {
     const { requests, complete } = holdDecodes(); // slower than the frames the scroll moves
@@ -1238,7 +1241,7 @@ describe("decoded memory", () => {
     }
     expect(missed).toEqual([]);
     expect(drawn().index).toBe(0);
-  });
+  }, SIMULATION_TIMEOUT_MS);
 
   it.each([5, 20])(
     "with %i ms decodes, never draws past the engine's frame on the way to a jump, so it never goes back, and lands on it",
@@ -1272,6 +1275,7 @@ describe("decoded memory", () => {
         expect(drawn().index).toBe(target);
       }
     },
+    SIMULATION_TIMEOUT_MS,
   );
 
   it("frees every bitmap of the old frame set and keeps fewer of a larger one", async () => {
