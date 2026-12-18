@@ -11,7 +11,10 @@ export interface ScrollSequenceOptions {
   baseUrl?: string;
   /** Parallel image requests while preloading. Default 6. */
   concurrency?: number;
-  /** Milliseconds the sequence takes to catch up with the scroll (easing); 0 follows it exactly. Default 80. */
+  /**
+   * Milliseconds the sequence takes to catch up with the scroll (easing); 0 follows it exactly. Default:
+   * 80, shortened down to 20 as the sequence falls behind a fast scroll or a long jump.
+   */
   smoothing?: number;
   /** Stretch the container across the page, whatever the width of the element it is in. Default false. */
   fullWidth?: boolean;
@@ -174,7 +177,7 @@ export function findStickyBlocker(container: Element): { element: Element; prope
  * frame set that matches the current viewport is fetched.
  */
 export class ScrollSequence {
-  private readonly options: Required<Pick<ScrollSequenceOptions, "concurrency" | "preloadMargin" | "smoothing">> &
+  private readonly options: Required<Pick<ScrollSequenceOptions, "concurrency" | "preloadMargin">> &
     ScrollSequenceOptions;
   private readonly ctx: CanvasRenderingContext2D | null;
   private set: FrameSet;
@@ -235,7 +238,6 @@ export class ScrollSequence {
       // `??`, so that a wrapper passing undefined gets the default.
       concurrency: options.concurrency ?? 6,
       preloadMargin: options.preloadMargin ?? "100% 0px",
-      smoothing: options.smoothing ?? 80,
     };
     this.ctx = options.canvas.getContext("2d");
     this.set = this.pickSet();
@@ -430,10 +432,13 @@ export class ScrollSequence {
     const { manifest, container, onProgress, smoothing } = this.options;
     const elapsed = now > this.renderedAt ? Math.min(now - this.renderedAt, 100) : 1000 / 60;
     this.renderedAt = now;
-    if (this.position === null || smoothing <= 0) {
+    if (this.position === null || (smoothing as number) <= 0) {
       this.position = scrolled; // also a page restored halfway down: nothing to ease from
     } else {
-      this.position += (scrolled - this.position) * (1 - Math.exp(-elapsed / smoothing));
+      // Unset (or undefined from a wrapper): 80 ms, shorter the more frames behind, at least 32.
+      const gap = ((scrolled - this.position) * manifest.frameCount) / 12;
+      const tau = smoothing ?? Math.max(32, 80 / (1 + gap * gap));
+      this.position += (scrolled - this.position) * (1 - Math.exp(-elapsed / tau));
       if (Math.abs(scrolled - this.position) < 0.25 / manifest.frameCount) this.position = scrolled;
     }
     const settled = this.position === scrolled;

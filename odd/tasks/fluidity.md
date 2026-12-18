@@ -34,3 +34,16 @@ Benchmark: perf/fluidity from main 8aa977f. Engine: perf/frame-prediction from f
   - Firefox 1.0 / 0.395 / 0.637 → 0.997-1.0 / 0.991-0.994 / 0.827-0.832
   - WebKit 0.808 / 0.256 / 0.605 → 0.819-0.836 / 0.645-0.657 / 0.656-0.668
   Distinct reverse frames: Chromium 134 → 133-134, Firefox 315 → 313-314, WebKit 160 → 155-157. Jump settle unchanged. 0 stalls over 50 ms, 0 backward flicker. Chromium forward decodes 1102 → 1163-1170.
+- L15: Adaptive default smoothing (perf/adaptive-smoothing on 9fb4566), 2 runs × 3 browsers, all passed; browser suite 90 passed; 593 unit tests; core 9285/9300 B. Versus 9fb4566:
+  - Sweep easing lag: 43-44 frames / 67 ms p50 / 216-233 ms p95 → 9-13 frames / 0-21 ms p50 / 83-118 ms p95. Sweeps settle ~140 ms sooner.
+  - Jumps settle 510-630 ms → 205-330 ms.
+  - On-target: Chromium and Firefox unchanged (0.95-1.0 sweeps). WebKit forward 0.82-0.84 → 0.75-0.77, reverse 0.65 → 0.51-0.52.
+  - Distinct frames: sweeps Chromium 134 → 124-127, Firefox 314 → 298, WebKit 157 → 145-148. Jumps Chromium 136 → 52, Firefox 263 → 98, WebKit 151 → 60 (shorter animation).
+  - 0 stalls over 50 ms, 0 backward flicker.
+- L16: User chose "Afinar y medir de nuevo (recomendado)". Floors measured (2 runs × 3 browsers each):
+  - 20 ms: sweep lag 9-13 frames; jumps settle 205-330 ms; jump distinct 52 / 98 / 60; WebKit reverse 0.51-0.52.
+  - 32 ms: sweep lag 15-17 frames; jumps settle 273-379 ms; jump distinct 70-71 / 131-132 / 74-79; jump on-target 0.71-0.76 (best); WebKit reverse 0.53-0.65.
+  - 40 ms: sweep lag 19-22 frames; jumps settle 306-419 ms; jump distinct 78 / 148-149 / 86-87; WebKit reverse 0.48-0.56.
+  - Fixed 80 ms: 43 frames; 510-630 ms; 136 / 263 / 151; 0.65.
+  Chosen 32 ms (bf15b38). Commit slice passes 400 lines across the stacked branches: deliver as a separate PR after #42.
+- L17: PR #42 CI: unit (windows) failed. Three new simulation tests exceeded the default 5 s timeout on the Windows runner (0.75 s locally). Fixed with a named 30 s timeout (e7fd1a9), no assertion changes; also applied on perf/adaptive-smoothing (a84d52d).
