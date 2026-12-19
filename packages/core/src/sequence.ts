@@ -211,6 +211,9 @@ export class ScrollSequence {
   private direction = 1;
   /** Frames per millisecond. */
   private velocity = 0;
+  /** The frame of the scroll itself, which the engine eases towards, and its speed (frames per millisecond). */
+  private scrollTarget = 0;
+  private scrollVelocity = 0;
   private trimmedAt = 0;
   /** Stops spanning the page; set while fullWidth is on. */
   private unspan: (() => void) | null = null;
@@ -442,6 +445,11 @@ export class ScrollSequence {
     if (moved) this.direction = Math.sign(moved);
     this.velocity = settled ? 0 : this.velocity + (moved / elapsed - this.velocity) * VELOCITY_WEIGHT;
     this.target = target;
+    const scrollTarget = frameIndexFromProgress(scrolled, manifest.frameCount);
+    this.scrollVelocity = settled
+      ? 0
+      : this.scrollVelocity + ((scrollTarget - this.scrollTarget) / elapsed - this.scrollVelocity) * VELOCITY_WEIGHT;
+    this.scrollTarget = scrollTarget;
     if (this.startedAt !== null && !this.scrolled && target !== this.startedAt) {
       this.scrolled = true;
       this.stopRefinement();
@@ -545,9 +553,22 @@ export class ScrollSequence {
       // Above one frame per delivered download, aim past the predicted arrival
       // position and space requests out. Leave the initial coverage pass intact.
       const outpaced = Math.min((speed * this.fetchCost) / this.options.concurrency, MAX_STRIDE);
+      // Frames ahead of the engine: where it would be when the downloads arrive, but no further than the
+      // scroll gets by then. After a jump the scroll stops at once while the engine still eases fast, so
+      // that is where the scroll rests: searched on both sides like at rest, spaced no wider than the
+      // distance left to it.
+      const scrollAhead = Math.round(this.scrollTarget + this.scrollVelocity * this.fetchCost) - this.target;
+      const reachable = scrollAhead * this.direction;
+      const predicted = Math.round(this.velocity * this.fetchCost) * this.direction;
+      const arrival = Math.min(predicted, reachable);
       const index =
         outpaced > 1
-          ? near(NEAR_AHEAD, 0, Math.round(this.target + this.velocity * this.fetchCost), outpaced / 2)
+          ? near(
+              NEAR_AHEAD,
+              arrival < predicted ? NEAR_BEHIND : 0,
+              this.target + arrival * this.direction,
+              Math.min(outpaced / 2, Math.max(reachable, 1)),
+            )
           : this.scrolled && speed < NEAR_SPEED
             ? near(STARTUP_AHEAD, STARTUP_BEHIND)
             : undefined;

@@ -51,6 +51,8 @@ npx playwright test tests/performance.spec.mjs --project=chromium
 
 With 400 ms downloads (15 frames per second) and 1,800 frames, 0.5.4 trailed by a median of 16 frames forward and 12 back and showed 60 and 63 frames. The test requires at most 10 frames in each direction, at least 65 distinct frames, exact endpoints, six requests in flight and no repeated download. With 240 frames, at 400 ms and 17 ms, it requires the 0.5.4 results or better.
 
+The same startup then jumps a 1,200-frame sequence to frames 900, 150, 1100, 600 and 37, as in the browser comparison, staying 2 seconds on each. Per jump it records when the destination reaches the canvas, the distinct frames shown and the share of animation frames that show the engine's frame. At 400 ms and 800 ms, each jump must match 0.5.4 or do better on all three, with six requests in flight and no repeated download. Before the prediction was limited to where the scroll gets, the destination of the jump to 150 arrived at 1,117 ms instead of 717 ms (400 ms downloads), and the destination of the jump to 37 arrived at 1,983 ms instead of 1,167 ms (800 ms downloads).
+
 The simulation fixes each download time and ignores shared bandwidth and decode cost. Confirm with the throttled browser benchmark above or a paired real-frame run.
 
 ## Two-minute sequence (all browsers)
