@@ -214,6 +214,8 @@ export class ScrollSequence {
   /** The frame of the scroll itself, which the engine eases towards, and its speed (frames per millisecond). */
   private scrollTarget = 0;
   private scrollVelocity = 0;
+  /** Whether the scroll position itself changed on the last animation frame. */
+  private scrollMoving = false;
   private trimmedAt = 0;
   /** Stops spanning the page; set while fullWidth is on. */
   private unspan: (() => void) | null = null;
@@ -449,6 +451,7 @@ export class ScrollSequence {
     this.scrollVelocity = settled
       ? 0
       : this.scrollVelocity + ((scrollTarget - this.scrollTarget) / elapsed - this.scrollVelocity) * VELOCITY_WEIGHT;
+    this.scrollMoving = scrollTarget !== this.scrollTarget;
     this.scrollTarget = scrollTarget;
     if (this.startedAt !== null && !this.scrolled && target !== this.startedAt) {
       this.scrolled = true;
@@ -562,7 +565,7 @@ export class ScrollSequence {
       const predicted = Math.round(this.velocity * this.fetchCost) * this.direction;
       const arrival = Math.min(predicted, reachable);
       const index =
-        outpaced > 1
+        outpaced > 1 && this.scrollMoving
           ? near(
               NEAR_AHEAD,
               arrival < predicted ? NEAR_BEHIND : 0,

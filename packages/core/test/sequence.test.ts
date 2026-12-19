@@ -1685,4 +1685,33 @@ describe("downloads on a constrained connection", () => {
     },
     SIMULATION_TIMEOUT_MS,
   );
+
+  it(
+    "once the scroll rests after a long jump, fetches densely around the engine while it still eases",
+    async () => {
+      const { step, target } = await connect(1200, 400);
+      for (let k = 0; k < 120; k++) await step();
+      // Jumps so the downloads in flight arrive about 10 frames later: the scroll at rest, the engine easing.
+      const idle = FakeImage.requests.length;
+      while (FakeImage.requests.length === idle) await step();
+      for (let k = 0; k < 13; k++) await step();
+      await step(900 / 1199);
+      // The first requests after it, the frame the engine was on when they went out and the frames since.
+      let [engine, eased, frames] = [target(), [] as number[], 0];
+      while (eased.length === 0 && frames < 60) {
+        const [before, from] = [FakeImage.requests.length, target()];
+        await step();
+        [engine, eased, frames] = [from, FakeImage.requests.slice(before).map(at), frames + 1];
+      }
+      // The scroll stopped at least one animation frame earlier; the engine has not arrived yet.
+      expect(frames).toBeGreaterThanOrEqual(3);
+      expect(engine).toBeLessThan(900);
+      // Without a stride: consecutive frames around the engine's (0.5.4), not spaced out ahead of it.
+      const sorted = [...eased].sort((a, b) => a - b);
+      expect(sorted).toHaveLength(6);
+      expect(sorted.slice(1).map((frame, k) => frame - sorted[k]!)).toEqual([1, 1, 1, 1, 1]);
+      for (const frame of eased) expect(Math.abs(frame - engine), `frame ${frame}`).toBeLessThanOrEqual(3);
+    },
+    SIMULATION_TIMEOUT_MS,
+  );
 });
