@@ -45,6 +45,18 @@ The measurements and timings are attached to the Playwright report as `performan
 npx playwright test tests/performance.spec.mjs --project=chromium
 ```
 
+## Constrained connections (unit simulation)
+
+`packages/core/test/sequence.test.ts` ("downloads on a constrained connection") simulates a link where each download arrives a fixed time after its request, six at a time, on a virtual clock advanced one animation frame per step. After 3 seconds of startup downloads, the scroll sweeps the section to the end and back in 2 seconds each, with the default smoothing, then rests for 1 second at each end. Each sweep records the median distance between the frame on the canvas and the engine's frame, the distinct frames shown, the endpoint, the most requests in flight and repeated requests.
+
+With 400 ms downloads (15 frames per second) and 1,800 frames, 0.5.4 trailed by a median of 16 frames forward and 12 back and showed 60 and 63 frames. The test requires at most 10 frames in each direction, at least 65 distinct frames, exact endpoints, six requests in flight and no repeated download. With 240 frames, at 400 ms and 17 ms, it requires the 0.5.4 results or better.
+
+The same startup then jumps a 1,200-frame sequence to frames 900, 150, 1100, 600 and 37, as in the browser comparison, staying 2 seconds on each. Per jump it records when the destination reaches the canvas, the distinct frames shown and the share of animation frames that show the engine's frame. At 400 ms and 800 ms, each jump must match 0.5.4 or do better on all three, with six requests in flight and no repeated download. Before the prediction was limited to where the scroll gets, the destination of the jump to 150 arrived at 1,117 ms instead of 717 ms (400 ms downloads), and the destination of the jump to 37 arrived at 1,983 ms instead of 1,167 ms (800 ms downloads). A further test jumps to frame 900 so the downloads in flight arrive after the scroll has stopped, while the engine still eases: the next six requests must be consecutive frames within 3 of the engine's frame, as in 0.5.4, not spaced out ahead of it.
+
+The prediction now applies only while the scroll position itself moved on the last animation frame. In the slow-link browser benchmark (ABBA against 0.5.4, chromium, firefox and webkit, 12/12 passed), forward sweeps showed 114–126 distinct frames vs 72–75 (canvas-to-engine gap p95 4–10 vs 15–19 frames) and reverse sweeps 123–128 vs 104–112 (gap p95 4–7 vs 11–16 frames). Jumps showed 56–61 distinct frames vs 55–61, gap p50/p95 5–6/212–247 vs 4–11/227–262 frames and equal settle time; on-target samples stayed slightly lower, 37–47/108 vs 44–54/108.
+
+The simulation fixes each download time and ignores shared bandwidth and decode cost. Confirm with the throttled browser benchmark above or a paired real-frame run.
+
 ## Two-minute sequence (all browsers)
 
 In the same prepared fixture, run three samples sequentially to avoid competing for CPU. It runs in the `chromium`, `firefox` and `webkit` projects; pick one with `--project`:
@@ -68,6 +80,10 @@ Limit: a page cannot observe physical display timestamps. A sample is the canvas
 - **Transfer:** `requestedBytes` and `deliveredBytes` count compressed frame bodies requested and completed during each phase, including time for downloads to settle. They exclude HTTP overhead. Revisiting a frame downloads it again only after it was let go: frames within 600 of the position and the coarse pass are always kept, and up to 64 MB of further compressed frames (scaled down below 4 GB of device memory), nearest first.
 
 Compare runs on the same host. Timing distributions are diagnostic, not CI limits. The test checks target frames, minimum visible changes, no backward flicker, bounded bitmap memory (Chromium), request invariants and cleanup.
+
+### Slow link (all browsers)
+
+`tests/performance-slow.spec.mjs` runs the same phases and checks on a phone profile (390×844, DPR 2, touch) over a slow link. The test's own HTTP server applies 100 ms before the first byte and paces every frame body through one shared 5 Mbps link, so it behaves the same in `chromium`, `firefox` and `webkit`. Its report, `performance-long-slow.json`, also records the link throughput per phase. To compare a published core on the same harness, set `SCROLLFRAME_CORE_FILE` to its `dist/index.js` and alternate runs (ABBA); see `e2e/README.md`.
 
 ## Acceptance criteria
 

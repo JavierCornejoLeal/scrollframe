@@ -259,6 +259,13 @@ describe("ScrollSequence engine", () => {
     expect(FakeImage.requests).toEqual([]);
   });
 
+  it("does not start downloading when the browser comes back online before the section was ever near", async () => {
+    create().engine.start();
+    window.dispatchEvent(new Event("online"));
+    await tick();
+    expect(FakeImage.requests).toEqual([]);
+  });
+
   it("start() is idempotent", async () => {
     const { engine } = create();
     engine.start();
@@ -1499,6 +1506,18 @@ describe("downloaded memory of a long sequence", () => {
       expect(again(downloads())).toContain(1);
     });
 
+    it("without Resource Timing, still lets go of frames further than 600", async () => {
+      const original = Object.getOwnPropertyDescriptor(performance, "getEntriesByName");
+      Object.defineProperty(performance, "getEntriesByName", { configurable: true, value: undefined });
+      onTestFinished(() => {
+        if (original) Object.defineProperty(performance, "getEntriesByName", original);
+        else delete (performance as { getEntriesByName?: unknown }).getEntriesByName;
+      });
+      await visit([1200, 0], settle);
+      expect(downloads()).toContain(900);
+      expect(again(downloads())).toContain(1);
+    });
+
     it("measures frames with their resource timing and keeps light ones", async () => {
       const original = Object.getOwnPropertyDescriptor(performance, "getEntriesByName");
       Object.defineProperty(performance, "getEntriesByName", {
@@ -1514,4 +1533,185 @@ describe("downloaded memory of a long sequence", () => {
       expect(again(downloads())).toEqual([]);
     });
   });
+});
+
+describe("downloads on a constrained connection", () => {
+  const at = (url: string) => Number(/f-(\d+)/.exec(url)![1]);
+  const FRAME_MS = 1000 / 60;
+  const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+
+  /**
+   * Every download arrives `latency` ms after it is requested (six at a time: 15 frames a second at
+   * 400 ms), on a clock that advances one animation frame per step. From the top, the startup downloads
+   * run for 3 s before `step` and `drawn` are handed over.
+   */
+  async function connect(frameCount: number, latency: number) {
+    let clock = 0;
+    let target = 0;
+    let inFlight = 0;
+    const since = new Map<string, number>();
+    const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    onTestFinished(() => now.mockRestore());
+    const stamp = () => {
+      for (const url of FakeImage.pending.keys()) if (!since.has(url)) since.set(url, clock);
+      inFlight = Math.max(inFlight, FakeImage.pending.size);
+    };
+    const drawn = () => at((drawImage.mock.calls.at(-1)![0] as FakeImage).src);
+    async function step(progress?: number) {
+      clock += FRAME_MS;
+      for (const [url, entry] of [...FakeImage.pending]) if (clock - since.get(url)! >= latency) entry.resolve();
+      stamp();
+      if (progress !== undefined) {
+        rect.top = -2000 * progress;
+        window.dispatchEvent(new Event("scroll"));
+      }
+      flushFrames();
+      stamp();
+      await tick();
+      stamp();
+    }
+    create({
+      manifest: parseManifest({ ...manifest, frameCount, padding: 4 }),
+      smoothing: undefined,
+      onProgress: (_progress, frame) => (target = frame),
+    }).engine.start();
+    FakeObserver.instances[0]!.intersect();
+    stamp();
+    for (let k = 0; k < 180; k++) await step();
+    return { step, drawn, target: () => target, inFlight: () => inFlight };
+  }
+
+  /**
+   * After the startup, the scroll sweeps to the end and back in 2 s each, resting 1 s at each end.
+   * Records how far the canvas is from the engine's frame on the way and the distinct frames it shows.
+   */
+  async function simulate(frameCount: number, latency: number) {
+    const { step, drawn, target: engine, inFlight } = await connect(frameCount, latency);
+    async function sweep(from: number, to: number) {
+      const target = () => engine();
+      const gaps: number[] = [];
+      const shown = new Set<number>();
+      for (let k = 1; k <= 120; k++) {
+        await step(from + ((to - from) * k) / 120);
+        gaps.push(Math.abs(drawn() - target()));
+        shown.add(drawn());
+      }
+      for (let k = 0; k < 60; k++) await step();
+      return { gap: median(gaps), shown: shown.size, end: drawn() === target() ? target() : -1 };
+    }
+    const forward = await sweep(0, 1);
+    const reverse = await sweep(1, 0);
+    const requested = FakeImage.requests.map(at);
+    return { forward, reverse, inFlight: inFlight(), repeated: requested.length - new Set(requested).size };
+  }
+
+  /**
+   * After the startup, the scroll jumps to each frame of `jumps` at once, staying 2 s on each, as in the
+   * browser comparison (L6). Per jump: the milliseconds until the canvas shows the destination, the
+   * distinct frames it shows and the share of animation frames it shows the engine's frame.
+   */
+  async function jump(frameCount: number, latency: number, jumps: number[]) {
+    const { step, drawn, target, inFlight } = await connect(frameCount, latency);
+    const results = [];
+    for (const destination of jumps) {
+      const shown = new Set<number>();
+      let arrived = -1;
+      let onTarget = 0;
+      for (let k = 1; k <= 120; k++) {
+        await step(k === 1 ? destination / (frameCount - 1) : undefined);
+        shown.add(drawn());
+        if (drawn() === target()) onTarget++;
+        if (arrived === -1 && drawn() === destination) arrived = Math.round(k * FRAME_MS);
+      }
+      results.push({ destination, arrived, shown: shown.size, onTarget: onTarget / 120 });
+    }
+    const requested = FakeImage.requests.map(at);
+    return { results, inFlight: inFlight(), repeated: requested.length - new Set(requested).size };
+  }
+
+
+  it(
+    "when downloads fall behind a sweep of a long sequence, fetches where the scroll will be when they arrive",
+    async () => {
+      const { forward, reverse, inFlight, repeated } = await simulate(1800, 400);
+      // 0.5.4: the canvas trailed by a median of 16 frames forward and 12 back, showing 60 and 63 frames.
+      expect(forward.gap).toBeLessThanOrEqual(10);
+      expect(reverse.gap).toBeLessThanOrEqual(10);
+      expect(forward.shown).toBeGreaterThanOrEqual(65);
+      expect(reverse.shown).toBeGreaterThanOrEqual(65);
+      expect([forward.end, reverse.end]).toEqual([1799, 0]);
+      expect(inFlight).toBe(6);
+      expect(repeated).toBe(0);
+    },
+    SIMULATION_TIMEOUT_MS,
+  );
+
+  it.each([
+    [400, 1, 59, 96],
+    [17, 0, 117, 120],
+  ])(
+    "with %i ms downloads, a short sequence keeps its coverage first, as close and as many frames on the way",
+    async (latency, gap, forwardShown, reverseShown) => {
+      const { forward, reverse, inFlight, repeated } = await simulate(240, latency);
+      // As in 0.5.4.
+      expect(forward.gap).toBeLessThanOrEqual(gap);
+      expect(reverse.gap).toBeLessThanOrEqual(gap);
+      expect(forward.shown).toBeGreaterThanOrEqual(forwardShown);
+      expect(reverse.shown).toBeGreaterThanOrEqual(reverseShown);
+      expect([forward.end, reverse.end]).toEqual([239, 0]);
+      expect(inFlight).toBe(6);
+      expect(repeated).toBe(0);
+    },
+    SIMULATION_TIMEOUT_MS,
+  );
+
+  it.each([
+    // 0.5.4 per jump: milliseconds until the destination is on the canvas (-1: not within the 2 s),
+    // distinct frames shown and share of animation frames on the engine's frame.
+    [400, [367, 717, 367, 350, 867], [7, 10, 9, 7, 8], [0.82, 0.65, 0.82, 0.83, 0.58]],
+    [800, [-1, -1, 1083, 350, 1167], [8, 9, 7, 6, 8], [0, 0, 0.47, 0.83, 0.43]],
+  ])(
+    "with %i ms downloads, long jumps show the destination and the frames on the way as early as 0.5.4",
+    async (latency, arrived, shown, onTarget) => {
+      const { results, inFlight, repeated } = await jump(1200, latency, [900, 150, 1100, 600, 37]);
+      const late = (ms: number) => (ms === -1 ? Infinity : ms);
+      for (const [k, result] of results.entries()) {
+        expect(late(result.arrived), `arrival at ${result.destination}`).toBeLessThanOrEqual(late(arrived[k]!));
+        expect(result.shown, `frames shown on the way to ${result.destination}`).toBeGreaterThanOrEqual(shown[k]!);
+        expect(result.onTarget, `on target at ${result.destination}`).toBeGreaterThanOrEqual(onTarget[k]! - 0.005);
+      }
+      expect(inFlight).toBe(6);
+      expect(repeated).toBe(0);
+    },
+    SIMULATION_TIMEOUT_MS,
+  );
+
+  it(
+    "once the scroll rests after a long jump, fetches densely around the engine while it still eases",
+    async () => {
+      const { step, target } = await connect(1200, 400);
+      for (let k = 0; k < 120; k++) await step();
+      // Jumps so the downloads in flight arrive about 10 frames later: the scroll at rest, the engine easing.
+      const idle = FakeImage.requests.length;
+      while (FakeImage.requests.length === idle) await step();
+      for (let k = 0; k < 13; k++) await step();
+      await step(900 / 1199);
+      // The first requests after it, the frame the engine was on when they went out and the frames since.
+      let [engine, eased, frames] = [target(), [] as number[], 0];
+      while (eased.length === 0 && frames < 60) {
+        const [before, from] = [FakeImage.requests.length, target()];
+        await step();
+        [engine, eased, frames] = [from, FakeImage.requests.slice(before).map(at), frames + 1];
+      }
+      // The scroll stopped at least one animation frame earlier; the engine has not arrived yet.
+      expect(frames).toBeGreaterThanOrEqual(3);
+      expect(engine).toBeLessThan(900);
+      // Without a stride: consecutive frames around the engine's (0.5.4), not spaced out ahead of it.
+      const sorted = [...eased].sort((a, b) => a - b);
+      expect(sorted).toHaveLength(6);
+      expect(sorted.slice(1).map((frame, k) => frame - sorted[k]!)).toEqual([1, 1, 1, 1, 1]);
+      for (const frame of eased) expect(Math.abs(frame - engine), `frame ${frame}`).toBeLessThanOrEqual(3);
+    },
+    SIMULATION_TIMEOUT_MS,
+  );
 });
