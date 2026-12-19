@@ -45,6 +45,14 @@ The measurements and timings are attached to the Playwright report as `performan
 npx playwright test tests/performance.spec.mjs --project=chromium
 ```
 
+## Constrained connections (unit simulation)
+
+`packages/core/test/sequence.test.ts` ("downloads on a constrained connection") simulates a link where each download arrives a fixed time after its request, six at a time, on a virtual clock advanced one animation frame per step. After 3 seconds of startup downloads, the scroll sweeps the section to the end and back in 2 seconds each, with the default smoothing, then rests for 1 second at each end. Each sweep records the median distance between the frame on the canvas and the engine's frame, the distinct frames shown, the endpoint, the most requests in flight and repeated requests.
+
+With 400 ms downloads (15 frames per second) and 1,800 frames, 0.5.4 trailed by a median of 16 frames forward and 12 back and showed 60 and 63 frames. The test requires at most 10 frames in each direction, at least 65 distinct frames, exact endpoints, six requests in flight and no repeated download. With 240 frames, at 400 ms and 17 ms, it requires the 0.5.4 results or better.
+
+The simulation fixes each download time and ignores shared bandwidth and decode cost. Confirm with the throttled browser benchmark above or a paired real-frame run.
+
 ## Two-minute sequence (all browsers)
 
 In the same prepared fixture, run three samples sequentially to avoid competing for CPU. It runs in the `chromium`, `firefox` and `webkit` projects; pick one with `--project`:

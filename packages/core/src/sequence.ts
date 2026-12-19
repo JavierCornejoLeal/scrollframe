@@ -81,7 +81,7 @@ const DECODED_BYTES = 160_000_000;
 const FULL_MEMORY_GB = 4;
 const MIN_DECODED = 6;
 const MAX_DECODED = 24;
-/** Skipping more than this many frames per decode slot would no longer read as motion. */
+/** Skipping more than this many frames per decode slot, or between downloads, would no longer read as motion. */
 const MAX_STRIDE = 64;
 /** Slots kept free for the frame on screen and its neighbours when the scroll outruns decoding. */
 const STRIDE_HEADROOM = 0.6;
@@ -121,11 +121,11 @@ function memoryCapacity(): number {
 
 /**
  * Compressed bytes of a downloaded frame: Blob.size, or for <img> the resource timing of its url
- * (0 when unknown: another origin without Timing-Allow-Origin, or a full timing buffer).
+ * (0 when unknown: no Resource Timing, another origin without Timing-Allow-Origin, or a full timing buffer).
  */
 function compressedBytes(frame: HTMLImageElement | Blob): number {
   if (!("src" in frame)) return frame.size || 0;
-  if (typeof performance === "undefined" || typeof performance.getEntriesByName !== "function") return 0;
+  // Without Resource Timing, the call throws.
   try {
     const entries = performance.getEntriesByName(new URL(frame.src, location.href).href, "resource");
     return (entries[entries.length - 1] as PerformanceResourceTiming | undefined)?.encodedBodySize || 0;
@@ -139,9 +139,8 @@ export const PROGRESS_CSS_VAR = "--sf-progress";
 
 function prefersStaticMedia(): boolean {
   if (typeof window === "undefined") return true;
-  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-  return reducedMotion || connection?.saveData === true;
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches || connection?.saveData === true;
 }
 
 const SCROLL_CONTAINER = new Set(["hidden", "auto", "scroll"]);
@@ -189,7 +188,6 @@ export class ScrollSequence {
   private knownBytes = 0;
   private knownCount = 0;
   private offThread = false;
-  private downloaded = 0;
   private queue: number[] = [];
   private coarse = new Set<number>();
   private requested = new Set<number>();
@@ -199,6 +197,7 @@ export class ScrollSequence {
   /** Frames the decode window last asked for, even far ones (sparse). */
   private wanted = new Set<number>();
   private decodeCost = FIRST_DECODE_COST;
+  private fetchCost = 0;
   private generation = 0;
   private observer: IntersectionObserver | null = null;
   private rafId = 0;
@@ -217,7 +216,6 @@ export class ScrollSequence {
   private unspan: (() => void) | null = null;
   private ready = false;
   private destroyed = false;
-  private started = false;
   /** The section has been near the viewport at least once, so frames are wanted. */
   private near = false;
   private retries = 0;
@@ -233,9 +231,9 @@ export class ScrollSequence {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(options: ScrollSequenceOptions) {
+    // `??`, so that a wrapper passing undefined gets the default.
     this.options = {
       ...options,
-      // `??`, so that a wrapper passing undefined gets the default.
       concurrency: options.concurrency ?? 6,
       preloadMargin: options.preloadMargin ?? "100% 0px",
     };
@@ -247,11 +245,10 @@ export class ScrollSequence {
 
   /** Starts observing. Returns `this` for chaining. Idempotent; no-op under reduced motion / Save-Data. */
   start(): this {
-    if (this.started || this.destroyed) return this;
+    if (this.observer || this.destroyed) return this;
     // Also with only the poster (reduced motion, Save-Data).
     if (this.options.fullWidth && typeof window !== "undefined") this.unspan = spanPage(this.options.container);
     if (prefersStaticMedia()) return this;
-    this.started = true;
     const blocker = findStickyBlocker(this.options.container);
     if (blocker) {
       const { element, property, value } = blocker;
@@ -264,9 +261,12 @@ export class ScrollSequence {
               "Place the sequence outside that scrolling container.",
       );
     }
+    const { frameCount } = this.options.manifest;
+    // 61–300 frames: refined progressively and paused out of the preload margin.
+    const adaptive = frameCount > COARSE_FRAMES && frameCount <= EAGER_FRAMES;
     this.observer = new IntersectionObserver(
       (entries) => {
-        if (this.adaptive) {
+        if (adaptive) {
           // The latest entry is where the section is now.
           this.paused = !entries[entries.length - 1]!.isIntersecting;
           if (this.paused) return this.pause();
@@ -309,12 +309,6 @@ export class ScrollSequence {
     return progressFromRect(rect.top, rect.height, window.innerHeight);
   }
 
-  /** 61–300 frames: refined progressively and paused out of the preload margin. */
-  private get adaptive(): boolean {
-    const { frameCount } = this.options.manifest;
-    return frameCount > COARSE_FRAMES && frameCount <= EAGER_FRAMES;
-  }
-
   /** A pending retry is given back, so time out of the margin does not spend the backoff. */
   private pause(): void {
     this.stopRefinement();
@@ -329,10 +323,7 @@ export class ScrollSequence {
       this.refineTimer = undefined;
       if (this.destroyed || this.paused || this.scrolled) return;
       this.refined = true;
-      if (this.near) {
-        this.planDownloads();
-        this.pump();
-      }
+      this.replan();
     }, REFINE_AFTER_MS);
   }
 
@@ -355,7 +346,6 @@ export class ScrollSequence {
     this.sizes = [];
     this.knownBytes = 0;
     this.knownCount = 0;
-    this.downloaded = 0;
     this.queue = [];
     this.requested.clear();
     this.failed.clear();
@@ -389,16 +379,13 @@ export class ScrollSequence {
       this.retries = 0;
       this.cancelRetry();
       this.applyCanvasSize();
-      if (this.near) {
-        this.planDownloads();
-        this.pump();
-      }
+      this.replan();
     }
     this.schedule();
   };
 
   private readonly handleOnline = (): void => {
-    if (!this.near) return;
+    // Before the section was near, nothing failed and no retry is pending: replanning does nothing.
     this.cancelRetry();
     this.retries = 0;
     this.retryFailed();
@@ -423,8 +410,14 @@ export class ScrollSequence {
   /** Only what is still missing, in the order it was first wanted. */
   private retryFailed(): void {
     this.failed.clear();
-    this.planDownloads();
-    this.pump();
+    this.replan();
+  }
+
+  private replan(): void {
+    if (this.near) {
+      this.planDownloads();
+      this.pump();
+    }
   }
 
   private render(now: number): void {
@@ -446,8 +439,8 @@ export class ScrollSequence {
     const target = frameIndexFromProgress(this.position, manifest.frameCount);
     const moved = target - this.target;
     this.moved = moved;
-    if (moved !== 0) this.direction = Math.sign(moved);
-    this.velocity = settled ? 0 : this.velocity * (1 - VELOCITY_WEIGHT) + (moved / elapsed) * VELOCITY_WEIGHT;
+    if (moved) this.direction = Math.sign(moved);
+    this.velocity = settled ? 0 : this.velocity + (moved / elapsed - this.velocity) * VELOCITY_WEIGHT;
     this.target = target;
     if (this.startedAt !== null && !this.scrolled && target !== this.startedAt) {
       this.scrolled = true;
@@ -516,39 +509,52 @@ export class ScrollSequence {
       if (order[order.length - 1] !== frameCount - 1) order.push(frameCount - 1);
       this.coarse = new Set(order);
     }
-    if (this.frames.length !== frameCount) {
-      this.frames = new Array(frameCount).fill(null);
-      this.sizes = new Array(frameCount).fill(0);
-    }
-    this.queue = order.filter((index) => this.frames[index] == null && !this.requested.has(index));
+    if (this.frames.length !== frameCount) this.frames = new Array(frameCount).fill(null);
+    this.queue = order.filter((index) => !this.has(index));
+  }
+
+  private has(index: number): boolean {
+    return this.frames[index] != null || this.requested.has(index);
   }
 
   private nextDownload(): number | undefined {
     const { frameCount } = this.options.manifest;
-    const missing = (i: number) =>
-      i >= 0 && i < frameCount && this.frames[i] == null && !this.requested.has(i) && !this.failed.has(i);
-    const near = (aheadCount: number, behindCount: number): number | undefined => {
-      for (let offset = 0; offset <= aheadCount; offset++) {
-        const ahead = this.target + offset * this.direction;
-        if (missing(ahead)) return ahead;
-        const behind = this.target - offset * this.direction;
-        if (offset <= behindCount && missing(behind)) return behind;
+    const missing = (i: number) => i >= 0 && i < frameCount && !this.has(i) && !this.failed.has(i);
+    // The missing frame nearest `from` (ahead first), up to `ahead` frames ahead and `behind` behind. With
+    // a `reach`, the nearest with no other frame within it, or else the furthest from one.
+    const near = (ahead: number, behind: number, from = this.target, reach = 1): number | undefined => {
+      let index: number | undefined;
+      // Until one has as much room as it can.
+      for (let offset = 0, room = 0; offset <= ahead && room < reach; offset++) {
+        for (const i of [from + offset * this.direction, offset <= behind ? from - offset * this.direction : -1]) {
+          if (!missing(i)) continue;
+          let free = 1;
+          while (free < reach && !this.has(i + free) && !this.has(i - free)) free++;
+          if (free > room) [index, room] = [i, free];
+        }
       }
-      return undefined;
+      return index;
     };
     // What the scroll already fetched is skipped.
     while (this.queue.length > 0 && !missing(this.queue[0]!)) this.queue.shift();
-    // Once a short sequence has scrolled, even coverage comes first, so a quick reversal finds a frame
-    // nearby; then, at a slow scroll, where it goes before the rest.
+    // Even coverage comes first (every 4th frame of a short sequence, the coarse pass of a long one), so
+    // the ends and a quick reversal find a frame nearby; then where the scroll goes.
     const head = this.queue[0];
-    const covering = head !== undefined && (head % STARTUP_STRIDE === 0 || this.coarse.has(head));
-    if (this.scrolled && !covering && Math.abs(this.velocity) < NEAR_SPEED) {
-      const index = near(STARTUP_AHEAD, STARTUP_BEHIND);
+    if (head === undefined || (head % STARTUP_STRIDE && !this.coarse.has(head))) {
+      const speed = Math.abs(this.velocity);
+      // Above one frame per delivered download, aim past the predicted arrival
+      // position and space requests out. Leave the initial coverage pass intact.
+      const outpaced = Math.min((speed * this.fetchCost) / this.options.concurrency, MAX_STRIDE);
+      const index =
+        outpaced > 1
+          ? near(NEAR_AHEAD, 0, Math.round(this.target + this.velocity * this.fetchCost), outpaced / 2)
+          : this.scrolled && speed < NEAR_SPEED
+            ? near(STARTUP_AHEAD, STARTUP_BEHIND)
+            : undefined;
       if (index !== undefined) return index;
     }
-    if (this.queue.length > 0) return this.queue.shift();
-    if (frameCount <= EAGER_FRAMES) return undefined;
-    return near(NEAR_AHEAD, NEAR_BEHIND);
+    // A long sequence, once its coarse pass is asked for: around the position.
+    return this.queue.length > 0 || frameCount <= EAGER_FRAMES ? this.queue.shift() : near(NEAR_AHEAD, NEAR_BEHIND);
   }
 
   private download(): void {
@@ -557,15 +563,17 @@ export class ScrollSequence {
       if (index === undefined) return;
       this.requested.add(index);
       const generation = this.generation;
+      const startedAt = performance.now();
       const finish = (frame: HTMLImageElement | Blob | null): void => {
         if (generation !== this.generation) return;
         this.requested.delete(index);
         if (frame) {
+          // Milliseconds a download takes, averaged from 0: a link counts as slow only once measured.
+          this.fetchCost += (performance.now() - startedAt - this.fetchCost) * COST_WEIGHT;
           this.frames[index] = frame;
-          this.downloaded++;
           const bytes = compressedBytes(frame);
           this.sizes[index] = bytes;
-          if (bytes > 0) {
+          if (bytes) {
             this.knownBytes += bytes;
             this.knownCount++;
           }
@@ -599,7 +607,8 @@ export class ScrollSequence {
   }
 
   private decodeWindow(): void {
-    if (this.downloaded === 0) return;
+    // Sizes are assigned only on successful downloads, even when the size is unknown.
+    if (!this.sizes.length) return;
     const { frameCount } = this.options.manifest;
     // When the scroll outruns decoding, aim where it will be and skip frames on the way.
     const speed = Math.abs(this.velocity);
@@ -646,7 +655,7 @@ export class ScrollSequence {
       (frame) => {
         if (generation !== this.generation) return release(frame);
         this.decoding.delete(index);
-        this.decodeCost = this.decodeCost * (1 - COST_WEIGHT) + Math.min(performance.now() - startedAt, MAX_DECODE_COST) * COST_WEIGHT;
+        this.decodeCost += (Math.min(performance.now() - startedAt, MAX_DECODE_COST) - this.decodeCost) * COST_WEIGHT;
         this.decoded.set(index, frame);
         this.trimDecoded();
         this.schedule();
@@ -683,7 +692,6 @@ export class ScrollSequence {
   private forget(index: number): void {
     this.frames[index] = null;
     this.sizes[index] = 0;
-    this.downloaded--;
   }
 
   /**
