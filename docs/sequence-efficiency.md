@@ -79,6 +79,10 @@ Limit: a page cannot observe physical display timestamps. A sample is the canvas
 
 Compare runs on the same host. Timing distributions are diagnostic, not CI limits. The test checks target frames, minimum visible changes, no backward flicker, bounded bitmap memory (Chromium), request invariants and cleanup.
 
+### Slow link (all browsers)
+
+`tests/performance-slow.spec.mjs` runs the same phases and checks on a phone profile (390×844, DPR 2, touch) over a slow link. The test's own HTTP server applies 100 ms before the first byte and paces every frame body through one shared 5 Mbps link, so it behaves the same in `chromium`, `firefox` and `webkit`. Its report, `performance-long-slow.json`, also records the link throughput per phase. To compare a published core on the same harness, set `SCROLLFRAME_CORE_FILE` to its `dist/index.js` and alternate runs (ABBA); see `e2e/README.md`.
+
 ## Acceptance criteria
 
 - Reduce the first complete batch by more than 70% on the reference clip. Report later network totals separately: background refinement spends some of that saving.
