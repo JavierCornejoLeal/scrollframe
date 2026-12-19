@@ -15,7 +15,7 @@ Tracking: odd/tasks/network-window.md
 - [x] T3 S1–S3 Compare the combined result with published 0.5.4 · parent · measurement only · see L6
 - [x] T4 S3/S4 Keep long jumps on a slow link at least as good as 0.5.4 · worker (packages/core) · see L8
 - [x] T5 S5 Slow-network benchmark in every browser project, comparable against a published core · worker (e2e/fixture/tests) · see L9
-- [ ] T6 S4/S5 Measure T4 with T5 in chromium, firefox and webkit, then open the PR · parent · measured (L10, L11); PR pending
+- [x] T6 S4/S5 Measure T4 with T5 in chromium, firefox and webkit, then open the PR · parent · measured (L10, L11), gates (L13); PR opened
 
 ## Log
 - L1: "De acuerdo, pues añdimos esas optimizaciones a tareas que hacer, y continuamos con las optimizaciones para estos casos y tener un producto de 10"
@@ -30,3 +30,4 @@ Tracking: odd/tasks/network-window.md
 - L10: T6 ABBA (3 browsers × new, old, old, new; slow spec; f212fe9 vs npm 0.5.4): 12/12 passed. Sweeps improved in every browser: forward distinct 101–124 vs 73–75, gap p95 5–11 vs 14–19; reverse distinct 124–127 vs 103–111, gap p95 4–6 vs 13–18. Jumps: settle per jump equal to 0.5.4 (e.g. chromium 292/376/377/360/360 vs 284–295/375–378/377–378/359–362/351–360 ms), gap p50/p95 equal or better, but on-target samples 39–42/108 vs 43–54/108 in all browsers. Experiment: only predict while the scroll position itself moved on the last frame (`scrollMoving`); 139/139 unit tests; measuring (job-6).
 - L11: Experiment scrollMoving kept. ABBA 3 browsers, new vs 0.5.4, 12/12 passed. Forward distinct 114–126 vs 72–75, gap p95 4–10 vs 15–19; reverse distinct 123–128 vs 104–112, gap p95 4–7 vs 11–16; jumps distinct 56–61 vs 55–61, gap p50/p95 5–6/212–247 vs 4–11/227–262, settle equal, on-target 37–47 vs 44–54 /108 (still slightly lower).
 - L12: scrollMoving pinned by "once the scroll rests after a long jump, fetches densely around the engine while it still eases". RED without the condition: strides [20,20,20,20,20] (requests 990,970,1010…); GREEN: 894,895,893,896,892,897. 140/140, tsc clean (rerun by parent).
+- L13: Gates. Coverage failed only because the worktree's ffmpeg-static binary was never installed (10 cli ffmpeg tests skipped); after running its install.js: 601 passed, lines 98.2%, functions 99.05%. Size: size-only refactor (scrollMoving flag → scrollMoved count, locals) brought core 9528 → 9509 B, element 8513 → 8512 B; 140/140 core tests. User chose "Subir los topes (core 9600 B, element 8600 B)".

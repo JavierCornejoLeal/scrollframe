@@ -283,9 +283,9 @@ pnpm e2e         # packs the tarballs, installs them in a throwaway app and runs
 | Gate | Limit | Where it is set |
 | --- | --- | --- |
 | Coverage (all `packages/*/src`) | lines 98%, statements 98%, branches 93%, functions 99% | `vitest.config.ts` |
-| `@scrollframe/core` `dist/index.js` | 9300 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/core` `dist/index.js` | 9600 B gzip | `scripts/check-size.mjs` |
 | `@scrollframe/react` `dist/index.js` | 1150 B gzip | `scripts/check-size.mjs` |
-| `@scrollframe/element` `dist/index.global.js` | 8400 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/element` `dist/index.global.js` | 8600 B gzip | `scripts/check-size.mjs` |
 
 `pnpm size` never builds, and fails when an entry is missing, empty or over budget. To check another checkout, pass its root: `node scripts/check-size.mjs <repo-root>`.
 
