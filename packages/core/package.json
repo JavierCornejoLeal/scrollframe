@@ -40,7 +40,7 @@
     "storytelling"
   ],
   "scripts": {
-    "build": "tsup src/index.ts --format esm,cjs --dts --clean",
+    "build": "tsup src/index.ts --format esm,cjs --dts --minify-whitespace --clean",
     "typecheck": "tsc --noEmit -p .",
     "prepublishOnly": "node ../../scripts/require-pnpm-publish.mjs"
   }
