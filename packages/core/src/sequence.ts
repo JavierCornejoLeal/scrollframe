@@ -211,6 +211,8 @@ export class ScrollSequence {
   private direction = 1;
   /** Frames per millisecond. */
   private velocity = 0;
+  /** Frames past `target` stay off screen until it is drawn, even at rest. */
+  private approaching = false;
   /** The frame of the scroll itself, which the engine eases towards, and its speed (frames per millisecond). */
   private scrollTarget = 0;
   private scrollVelocity = 0;
@@ -381,6 +383,7 @@ export class ScrollSequence {
       this.releaseFrames();
       this.set = next;
       this.drawnIndex = -1;
+      this.approaching = false;
       this.retries = 0;
       this.cancelRetry();
       this.applyCanvasSize();
@@ -467,11 +470,14 @@ export class ScrollSequence {
   }
 
   private draw(): void {
+    // From a frame on screen until the engine's frame is drawn, or it failed and a neighbour has to stand in for it.
+    if (this.velocity) this.approaching = this.drawnIndex >= 0;
+    else if (this.drawnIndex === this.target || this.failed.has(this.target)) this.approaching = false;
     let index = -1;
     let distance = Infinity;
     for (const candidate of this.decoded.keys()) {
       // On the way, one past the engine's frame would be gone back over once nearer ones decode.
-      if (this.velocity && this.drawnIndex >= 0 && (candidate - this.target) * this.direction > 0) continue;
+      if (this.approaching && (candidate - this.target) * this.direction > 0) continue;
       const away = Math.abs(candidate - this.target);
       // A tie goes to the earlier frame, as in `nearestLoaded`.
       if (away < distance || (away === distance && candidate < index)) {
@@ -609,6 +615,7 @@ export class ScrollSequence {
           }
         } else {
           this.failed.add(index); // a neighbour is painted meanwhile; retried below
+          if (this.approaching && index === this.target) this.schedule();
         }
         this.pump();
         if (this.requested.size > 0) return;
