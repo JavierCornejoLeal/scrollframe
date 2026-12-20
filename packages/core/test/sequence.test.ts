@@ -1367,6 +1367,65 @@ describe("decoded memory", () => {
     SIMULATION_TIMEOUT_MS,
   );
 
+  it.each([
+    ["forward", 0.1, 0.9],
+    ["back", 0.9, 0.1],
+  ])(
+    "going %s, still draws nothing past the engine's frame after the scroll stops until that frame decodes",
+    async (_, from, to) => {
+      start({ manifest: tall(300), smoothing: 80 });
+      scrollTo(from); // scrolled: every frame downloads
+      await settle(200);
+      const destination = Math.round(to * 299);
+      const sign = Math.sign(to - from);
+      // The destination and the frame before it decode late, the ones past it at once.
+      const late = new Set([destination, destination - sign]);
+      const held: (() => void)[] = [];
+      const make = createImageBitmap as unknown as (blob: { url: string }) => Promise<Bitmap>;
+      vi.stubGlobal("createImageBitmap", (blob: { url: string }) =>
+        late.has(index(blob.url)) ? new Promise((resolve) => held.push(() => resolve(make(blob)))) : make(blob),
+      );
+      const first = drawImage.mock.calls.length;
+      scrollTo(to);
+      await settle(200); // the scroll has stopped: no animation frame is pending
+      expect(rafQueue).toEqual([]);
+      expect(target).toBe(destination);
+      expect(held.length).toBeGreaterThan(0);
+      expect(bitmaps.some(({ index, closed }) => (index - destination) * sign > 0 && !closed)).toBe(true);
+      for (const finish of held.splice(0)) finish();
+      await settle(60);
+      const shown = drawImage.mock.calls.slice(first).map(([bitmap]) => (bitmap as Bitmap).index);
+      expect(Math.max(0, ...shown.map((index) => (index - destination) * sign))).toBe(0);
+      expect(shown).toEqual([...shown].sort((a, b) => (a - b) * sign));
+      expect(drawn().index).toBe(destination);
+    },
+    SIMULATION_TIMEOUT_MS,
+  );
+
+  it("allows a neighbour when the destination download fails after settling", async () => {
+    let fail!: () => void;
+    vi.stubGlobal("fetch", async (url: string) => {
+      const frame = index(url);
+      if (frame === 269) return new Promise((resolve) => {
+        fail = () => resolve({ ok: false, status: 404 });
+      });
+      if (frame === 268) return { ok: false, status: 404 };
+      return { ok: true, blob: async () => ({ url }) };
+    });
+    start({ manifest: tall(300), smoothing: 80 });
+    scrollTo(0.1);
+    await settle(200);
+    scrollTo(0.9);
+    await settle(200);
+    expect(target).toBe(269);
+    expect(rafQueue).toEqual([]);
+    expect(drawn().index).toBeLessThan(269);
+    expect(open().some((bitmap) => bitmap.index === 270)).toBe(true);
+    fail();
+    await settle(10);
+    expect(drawn().index).toBe(270);
+  }, SIMULATION_TIMEOUT_MS);
+
   it("frees every bitmap of the old frame set and keeps fewer of a larger one", async () => {
     start();
     await settle();
@@ -1608,22 +1667,28 @@ describe("downloads on a constrained connection", () => {
   /**
    * After the startup, the scroll jumps to each frame of `jumps` at once, staying 2 s on each, as in the
    * browser comparison (L6). Per jump: the milliseconds until the canvas shows the destination, the
-   * distinct frames it shows and the share of animation frames it shows the engine's frame.
+   * distinct frames it shows up to the destination, the share of animation frames it shows the engine's
+   * frame and every frame it shows past the destination, in the direction the engine moves.
    */
   async function jump(frameCount: number, latency: number, jumps: number[]) {
     const { step, drawn, target, inFlight } = await connect(frameCount, latency);
     const results = [];
     for (const destination of jumps) {
       const shown = new Set<number>();
+      const crossed: number[] = [];
       let arrived = -1;
       let onTarget = 0;
+      let heading = 0; // the way the engine last stepped
       for (let k = 1; k <= 120; k++) {
+        const from = target();
         await step(k === 1 ? destination / (frameCount - 1) : undefined);
-        shown.add(drawn());
+        heading = Math.sign(target() - from) || heading;
+        if ((drawn() - destination) * heading > 0) crossed.push(drawn());
+        else shown.add(drawn());
         if (drawn() === target()) onTarget++;
         if (arrived === -1 && drawn() === destination) arrived = Math.round(k * FRAME_MS);
       }
-      results.push({ destination, arrived, shown: shown.size, onTarget: onTarget / 120 });
+      results.push({ destination, arrived, shown: shown.size, onTarget: onTarget / 120, crossed });
     }
     const requested = FakeImage.requests.map(at);
     return { results, inFlight: inFlight(), repeated: requested.length - new Set(requested).size };
@@ -1667,9 +1732,10 @@ describe("downloads on a constrained connection", () => {
 
   it.each([
     // 0.5.4 per jump: milliseconds until the destination is on the canvas (-1: not within the 2 s),
-    // distinct frames shown and share of animation frames on the engine's frame.
-    [400, [367, 717, 367, 350, 867], [7, 10, 9, 7, 8], [0.82, 0.65, 0.82, 0.83, 0.58]],
-    [800, [-1, -1, 1083, 350, 1167], [8, 9, 7, 6, 8], [0, 0, 0.47, 0.83, 0.43]],
+    // distinct frames shown up to the destination (on the way to 150, 0.5.4 also showed 140, past it,
+    // and went back) and share of animation frames on the engine's frame.
+    [400, [367, 717, 367, 350, 867], [7, 9, 9, 7, 8], [0.82, 0.65, 0.82, 0.83, 0.58]],
+    [800, [-1, -1, 1083, 350, 1167], [8, 8, 7, 6, 8], [0, 0, 0.47, 0.83, 0.43]],
   ])(
     "with %i ms downloads, long jumps show the destination and the frames on the way as early as 0.5.4",
     async (latency, arrived, shown, onTarget) => {
@@ -1679,6 +1745,7 @@ describe("downloads on a constrained connection", () => {
         expect(late(result.arrived), `arrival at ${result.destination}`).toBeLessThanOrEqual(late(arrived[k]!));
         expect(result.shown, `frames shown on the way to ${result.destination}`).toBeGreaterThanOrEqual(shown[k]!);
         expect(result.onTarget, `on target at ${result.destination}`).toBeGreaterThanOrEqual(onTarget[k]! - 0.005);
+        expect(result.crossed, `frames past ${result.destination}`).toEqual([]);
       }
       expect(inFlight).toBe(6);
       expect(repeated).toBe(0);
