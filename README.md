@@ -301,9 +301,9 @@ Every pull request and push to `main` runs:
 | `cli e2e` | The tarballs install with plain npm on Linux (Node 20/22/24), macOS and Windows, and the CLI turns a synthetic ffmpeg video into a valid sequence |
 | `cli e2e (npm 12, …)` | With install scripts blocked and no ffmpeg on PATH, the CLI explains the missing binary, and both documented fixes work |
 | `browser e2e` | A React app built from the tarballs scrubs the right frame for each scroll position in Chromium, Firefox and WebKit, loads only the set for the viewport, loads late, retries failed frames, respects reduced motion and causes no layout shift |
-| `CI passed` | Required check on `main`. Every job above must pass except the two advisory macOS jobs on pull requests. |
+| `CI passed` | Required check on `main`. Every job above must pass except the two advisory macOS jobs, which are required only during release verification. |
 
-On pull requests, `CI passed` does not wait for the macOS ARM64 unit and CLI jobs. Their results stay visible and failures can still mark the overall workflow red. On pushes to `main` and during release verification, both macOS jobs are required.
+On pull requests and pushes to `main`, `CI passed` does not wait for the macOS ARM64 unit and CLI jobs: GitHub sometimes has no macOS ARM64 runner capacity, and the job then never starts. Their results stay visible on the job, but they never mark the run red (`continue-on-error`). Release verification (`release.yml` calling CI with `require-macos: true`) requires both macOS jobs, so npm is never published without them.
 
 The `scroll-demo-video` artifact of each run is a recording of the scroll through the test sequence.
 

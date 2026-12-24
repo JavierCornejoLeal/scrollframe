@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+    inputs:
+      # Release sets it: macOS joins the required matrix only before publishing to npm. Elsewhere (PRs and pushes
+      # to main) macOS runs as an advisory job, so a GitHub macOS capacity shortage never turns main red.
+      require-macos:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,8 +31,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Only PRs move macOS out of the required matrix. Release calls inherit push.
-        os: &required-os ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        # macOS is required only when the release workflow calls with require-macos (see workflow_call).
+        os: &required-os ${{ fromJSON(inputs.require-macos && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
         node: [22]
         include:
           - { os: ubuntu-latest, node: 24 }
@@ -41,10 +47,12 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
-  # Keep failures visible, but don't make CI passed wait for this PR runner.
+  # Keep failures visible, but don't make CI passed wait for a macOS runner outside a release.
   unit-macos-pr:
-    if: github.event_name == 'pull_request'
+    if: ${{ !inputs.require-macos }}
     name: unit (macOS ARM64, node 22, advisory)
+    # Advisory: a failure (or no macOS runner) is shown on the job but never turns the run red.
+    continue-on-error: true
     runs-on: macos-latest
     timeout-minutes: 15
     strategy:
@@ -135,10 +143,12 @@ jobs:
       - run: npm run test:cli
         working-directory: ${{ runner.temp }}/e2e
 
-  # Exercise the same packed CLI without making PRs wait for a macOS runner.
+  # Exercise the same packed CLI without making PRs or main wait for a macOS runner.
   cli-macos-pr:
-    if: github.event_name == 'pull_request'
+    if: ${{ !inputs.require-macos }}
     name: cli e2e (macOS ARM64, node 22, advisory)
+    # Advisory: a failure (or no macOS runner) is shown on the job but never turns the run red.
+    continue-on-error: true
     needs: package
     runs-on: macos-latest
     timeout-minutes: 15
