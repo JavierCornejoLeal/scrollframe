@@ -303,7 +303,7 @@ Every pull request and push to `main` runs:
 | `browser e2e` | A React app built from the tarballs scrubs the right frame for each scroll position in Chromium, Firefox and WebKit, loads only the set for the viewport, loads late, retries failed frames, respects reduced motion and causes no layout shift |
 | `CI passed` | Required check on `main`. Every job above must pass except the two advisory macOS jobs, which are required only during release verification. |
 
-On pull requests and pushes to `main`, `CI passed` does not wait for the macOS ARM64 unit and CLI jobs: GitHub sometimes has no macOS ARM64 runner capacity, and the job then never starts. Their results stay visible and failures can still mark the overall workflow red. Release verification (`release.yml` calling CI with `require-macos: true`) requires both macOS jobs, so npm is never published without them.
+On pull requests and pushes to `main`, `CI passed` does not wait for the macOS ARM64 unit and CLI jobs: GitHub sometimes has no macOS ARM64 runner capacity, and the job then never starts. Their results stay visible on the job, but they never mark the run red (`continue-on-error`). Release verification (`release.yml` calling CI with `require-macos: true`) requires both macOS jobs, so npm is never published without them.
 
 The `scroll-demo-video` artifact of each run is a recording of the scroll through the test sequence.
 

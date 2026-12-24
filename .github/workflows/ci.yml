@@ -51,6 +51,8 @@ jobs:
   unit-macos-pr:
     if: ${{ !inputs.require-macos }}
     name: unit (macOS ARM64, node 22, advisory)
+    # Advisory: a failure (or no macOS runner) is shown on the job but never turns the run red.
+    continue-on-error: true
     runs-on: macos-latest
     timeout-minutes: 15
     strategy:
@@ -145,6 +147,8 @@ jobs:
   cli-macos-pr:
     if: ${{ !inputs.require-macos }}
     name: cli e2e (macOS ARM64, node 22, advisory)
+    # Advisory: a failure (or no macOS runner) is shown on the job but never turns the run red.
+    continue-on-error: true
     needs: package
     runs-on: macos-latest
     timeout-minutes: 15
