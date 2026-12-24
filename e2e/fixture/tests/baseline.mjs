@@ -53,18 +53,20 @@ export const resultsDir = (env = process.env) => resolve(env.SCROLLFRAME_BENCHMA
 const describeCheck = (c) => `${c.metric} ${c.value ?? "missing"} ${c.direction === "floor" ? "<" : ">"} ${c.direction} ${c.limit}`;
 
 /**
- * Checks `report` against the baseline and writes { attachment, browser, mode, report, checks } to the results
- * directory, one file per attachment, browser, repetition and retry. Returns the failed checks, whether they must
- * fail the test, and the assertion message naming them.
+ * Checks `report` against the baseline and writes { attachment, browser, mode, retry, report, checks } to the results
+ * directory, one file per attachment, browser, repetition and retry. The generator skips retry attempts, report-mode
+ * results and results with a failed check. Returns the failed checks, whether they must fail the test, and the
+ * assertion message naming them.
  */
-export function recordBenchmark({ testInfo, attachment, browser, report, env = process.env }) {
+export function recordBenchmark({ testInfo, attachment, browser, report, env = process.env, baseline = loadBaseline() }) {
   const mode = benchmarkMode(env);
-  const checks = checkBenchmark({ attachment, browser, report });
+  const checks = checkBenchmark({ attachment, browser, report, baseline });
+  const retry = testInfo.retry ?? 0;
   const dir = resultsDir(env);
-  const suffix = [testInfo.repeatEachIndex ? `-repeat${testInfo.repeatEachIndex}` : "", testInfo.retry ? `-retry${testInfo.retry}` : ""].join("");
+  const suffix = [testInfo.repeatEachIndex ? `-repeat${testInfo.repeatEachIndex}` : "", retry ? `-retry${retry}` : ""].join("");
   const file = join(dir, `${attachment.replace(/\.json$/, "")}-${browser}${suffix}.json`);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ attachment, browser, mode, report, checks }, null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify({ attachment, browser, mode, retry, report, checks }, null, 2)}\n`);
   const failed = checks.filter((c) => !c.ok);
   return {
     checks,
