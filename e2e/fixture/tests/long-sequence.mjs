@@ -24,6 +24,7 @@ import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
+import { recordBenchmark } from "./baseline.mjs";
 
 /** The desktop profile of performance-long.spec.mjs. */
 export const DESKTOP = { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 };
@@ -532,6 +533,8 @@ export async function runLongSequence({ page, browserName, testInfo, attachment,
   };
   await testInfo.attach(attachment, { body: JSON.stringify(report, null, 2), contentType: "application/json" });
   console.log(`long sequence benchmark ${attachment} (${browserName}): ${JSON.stringify(report)}`);
+  // Regression gate against the committed baseline (baseline.mjs), asserted after the invariants below.
+  const gate = recordBenchmark({ testInfo, attachment, browser: browserName, report });
 
   // Startup: the coarse pass and what is near, never the whole sequence.
   expect(COARSE.filter((i) => !requests.slice(0, startup.network.requests).some((r) => r.index === i))).toEqual([]);
@@ -560,4 +563,5 @@ export async function runLongSequence({ page, browserName, testInfo, attachment,
     expect(forward.bitmaps.decoded).toBeGreaterThan(0);
     expect(bitmaps.closed).toBe(bitmaps.created);
   }
+  if (gate.enforced) expect(gate.failed, gate.message).toEqual([]);
 }

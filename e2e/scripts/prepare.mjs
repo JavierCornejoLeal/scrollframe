@@ -68,9 +68,10 @@ if (missing.length > 0 || tgz.length !== packages.length) {
   );
 }
 
+// Copies benchmark-baseline.json (the regression gate's limits); local outputs stay behind.
 cpSync(fixture, work, {
   recursive: true,
-  filter: (src) => !/[\\/](node_modules|test-results|playwright-report|dist|public)([\\/]|$)/.test(src.slice(fixture.length)),
+  filter: (src) => !/[\\/](node_modules|test-results|playwright-report|benchmark-results|dist|public)([\\/]|$)/.test(src.slice(fixture.length)),
 });
 sh("npm", ["install", "--no-audit", "--no-fund", ...tgz], work);
 

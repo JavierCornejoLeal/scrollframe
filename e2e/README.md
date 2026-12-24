@@ -46,6 +46,64 @@ The report attachments are in the Playwright HTML report (`npx playwright show-r
 - `effectiveMbps`: bytes sent ÷ time at least one body was being sent, the rate the link held (about 5);
 - `averageMbps`: bytes sent ÷ phase duration, how much of the link the engine used.
 
+## Benchmark regression gate
+
+The benchmark specs (`performance-long`, `performance-slow` in every browser, both tests of `performance.spec.mjs` in Chromium) check their report against `e2e/fixture/benchmark-baseline.json` (`tests/baseline.mjs`). After their own assertions they fail when a gated metric falls below its floor or rises above its ceiling, and the message names each metric, its value and its limit.
+
+**Gated** are count metrics with a direction, per report attachment and browser:
+
+| Attachment | Floor (higher is better) | Ceiling (lower is better) |
+| --- | --- | --- |
+| `performance-long.json` | `phases.{forward,reverse,jumps}.distinctFrames` | `phases.startup.network.requests` |
+| `performance-long-slow.json` | the same | the same, and `phases.{forward,reverse}.offTarget.framesAway.p95` |
+| `performance-benchmark.json` | `changes.{forwardFrames,backwardFrames}` | `initial.requests`, `initial.bytes` |
+| `performance-slow-network.json` | `changes.{forwardFrames,backwardFrames}` | `atSweep.finished` |
+
+The list lives in `METRICS` in `e2e/scripts/benchmark-baseline.mjs`. A metric the baseline lists but the report lacks fails. An attachment or browser without an entry has no checks. **Report-only** are times (`*Ms`, `rafMs`, `offTarget.longestMs`), `framesOnTarget` and easing figures: they varied 2–10× between green CI runs.
+
+Limits come from CI history, not by hand: `floor = min(floor(min × 0.85), min − 2)` and `ceiling = max(ceil(max × 1.15), max + 2)` over the observed samples. The margin is 15 % of the observed extreme but never less than 2, so a small metric that never varied in CI does not fail on its first step outside the range (Chromium's slow reverse `framesAway.p95`, observed 4–6, has ceiling 8, not 7). Each entry keeps the observed range, the sample count and the run ids. Twelve green runs set Chromium's slow forward sweep floor at 88 distinct frames (observed 104–127). That catches a return to published 0.5.4 (72–75) in Chromium and Firefox, but not in WebKit, whose own range is wider (41–85).
+
+Known limits, kept on purpose:
+
+- A sweep with no off-target samples has no `offTarget.framesAway.p95`, and a listed metric that is missing fails. Green CI runs never had fewer than 46 off-target samples per sweep.
+- A metric that was constant in CI (startup requests, `initial.bytes`) keeps the proportional ceiling (232 → 267), so a small, deliberate change such as a new Chromium image encoder does not need an immediate regeneration.
+
+Every benchmark test writes `{ attachment, browser, mode, retry, report, checks }` to `benchmark-results/<attachment>-<browser>.json` under the Playwright working directory, suffixed `-repeatN` / `-retryN` for repetitions and retries. Print them as Markdown with `node e2e/scripts/benchmark-summary.mjs <dir>`. CI appends this table to the `browser e2e` job summary and uploads the directory as the `benchmark-results` artifact (90 days).
+
+### Enforcement
+
+| Environment | Mode |
+| --- | --- |
+| nothing set (installed core) | enforce |
+| `SCROLLFRAME_CORE_FILE` set (another core, ABBA) | report only: checks are written, never asserted |
+| `SCROLLFRAME_BASELINE=enforce` or `report` | overrides both; any other value is an error |
+| `SCROLLFRAME_BENCHMARK_RESULTS=<dir>` | writes results there instead of `benchmark-results/` |
+
+`performance.spec.mjs` always serves the installed core.
+
+### Regenerate the baseline
+
+Download the `benchmark-results` artifact of several green CI runs on `main`, one directory per run (the directory name becomes the run id), then regenerate and review the diff:
+
+```sh
+for id in <run id> <run id> <run id>; do gh run download "$id" -n benchmark-results -D "results/$id"; done
+node e2e/scripts/benchmark-baseline.mjs results
+git diff e2e/fixture/benchmark-baseline.json
+```
+
+Take ten or more runs: limits only widen with the range they see. The generator skips, and counts in its last line, retry attempts (`retry` above 0 or a `-retryN` file), report-only results, results whose own checks failed, and reports of a core served through `SCROLLFRAME_CORE_FILE`. Files without `mode` or `checks` (reports taken from the HTML report) count as first attempts. A metric that some samples lack takes its limit from the samples that have it (its own `n`), with a warning; a metric that every sample of an entry lacks is an error: the generator exits 1 and writes nothing. Regenerate deliberately, after a change that moves a metric on purpose, never to turn a failing PR green. Unit tests: `node --test e2e/scripts/benchmark-baseline.test.mjs` (CI `quality` job).
+
+### Negative control
+
+The gate must fail on a known regression. Run the slow spec against published 0.5.4 (see the next section for `OLD_CORE`) with the gate forced on:
+
+```sh
+SCROLLFRAME_CORE_FILE="$OLD_CORE" SCROLLFRAME_BASELINE=enforce \
+  npx playwright test tests/performance-slow.spec.mjs --project=chromium --workers=1
+```
+
+It fails on `phases.forward.distinctFrames` below its floor and `phases.forward.offTarget.framesAway.p95` above its ceiling.
+
 ## Compare against a published core (ABBA)
 
 `SCROLLFRAME_CORE_FILE=<path to an ESM index.js>` makes the long-sequence page serve that file instead of the installed `@scrollframe/core`. Without it, the page serves the local build installed by `prepare.mjs`. Check `core.source` and `core.sha1` in the report to confirm which bundle ran.
