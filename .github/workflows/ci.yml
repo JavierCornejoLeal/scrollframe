@@ -68,6 +68,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm coverage
+      # The benchmark regression gate's generator, checks and summary (no browser needed).
+      - run: node --test e2e/scripts/benchmark-baseline.test.mjs
       # The size check never builds: it measures what `pnpm build` just wrote.
       - run: pnpm build
       - run: pnpm size
@@ -196,8 +198,20 @@ jobs:
         run: |
           npm run sequence
           npm run build
+      # The benchmark specs also check their reports against e2e/fixture/benchmark-baseline.json and write them
+      # to e2e-work/benchmark-results (see e2e/README.md).
       - run: npm run test:browser
         working-directory: e2e-work
+      - name: benchmark summary
+        if: ${{ !cancelled() }}
+        run: node e2e/scripts/benchmark-summary.mjs e2e-work/benchmark-results >> "$GITHUB_STEP_SUMMARY"
+      # Kept 90 days to regenerate the baseline from several runs.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-results
+          path: e2e-work/benchmark-results
+          retention-days: 90
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

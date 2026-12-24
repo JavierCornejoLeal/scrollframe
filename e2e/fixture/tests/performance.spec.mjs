@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
+import { recordBenchmark } from "./baseline.mjs";
 
 const FRAMES = 240;
 const WIDTH = 1280;
@@ -265,6 +266,8 @@ test("progressive loading and the decode window stay within budget (1280x720, 1 
   };
   await testInfo.attach("performance-benchmark.json", { body: JSON.stringify(report, null, 2), contentType: "application/json" });
   console.log(`performance benchmark: ${JSON.stringify(report)}`);
+  // Regression gate against the committed baseline (baseline.mjs), asserted after the budgets below.
+  const gate = recordBenchmark({ testInfo, attachment: "performance-benchmark.json", browser: browserName, report });
 
   // No frame is downloaded twice.
   expect(scrolled.unique).toBe(scrolled.requests);
@@ -282,6 +285,7 @@ test("progressive loading and the decode window stay within budget (1280x720, 1 
   expect(bitmaps.created).toBeGreaterThan(0);
   expect(bitmaps.peak).toBeLessThanOrEqual(BUDGET.peakBitmaps * FRAME_BYTES);
   expect(bitmaps.closed).toBe(bitmaps.created);
+  if (gate.enforced) expect(gate.failed, gate.message).toEqual([]);
 });
 
 test("on a slow 5 Mbps link a sweep started mid-download draws and settles (1280x720, 1 GB hint)", async ({ page, browserName }, testInfo) => {
@@ -337,6 +341,7 @@ test("on a slow 5 Mbps link a sweep started mid-download draws and settles (1280
   const report = { profile: SLOW, frames: FRAMES, totalBytes, atSweep, scrolled, afterCleanup, network, changes, bitmaps: { ...bitmaps, peakFrames: +(bitmaps.peak / FRAME_BYTES).toFixed(2) }, timings };
   await testInfo.attach("performance-slow-network.json", { body: JSON.stringify(report, null, 2), contentType: "application/json" });
   console.log(`slow network benchmark: ${JSON.stringify(report)}`);
+  const gate = recordBenchmark({ testInfo, attachment: "performance-slow-network.json", browser: browserName, report });
 
   // The throttle took effect: every response paid the latency, the aggregate stayed within 5 Mbps.
   expect(network.responses).toBeGreaterThan(0);
@@ -352,4 +357,5 @@ test("on a slow 5 Mbps link a sweep started mid-download draws and settles (1280
   expect(changes.backwardFrames).toBeGreaterThanOrEqual(BUDGET.minChanges);
   expect(bitmaps.peak).toBeLessThanOrEqual(BUDGET.peakBitmaps * FRAME_BYTES);
   expect(bitmaps.closed).toBe(bitmaps.created);
+  if (gate.enforced) expect(gate.failed, gate.message).toEqual([]);
 });
