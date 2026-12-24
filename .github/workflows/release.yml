@@ -53,6 +53,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
+    with:
+      require-macos: true
 
   # Publishes only when CI passes for the merged version PR commit, and only after
   # approval on the protected `npm` environment. Any other push to main, including a
