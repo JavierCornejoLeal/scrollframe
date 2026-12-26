@@ -19,9 +19,13 @@ export {
   parseFrameRate,
   framesFor,
   planAdaptiveSets,
+  planLightSets,
+  planOutputSets,
   planSets,
   samplingFps,
   scrollLengthFor,
   type GenerateOptions,
+  type GeneratedManifest,
+  type LightFrameSet,
   type ScaffoldFlags,
 } from "./options.js";

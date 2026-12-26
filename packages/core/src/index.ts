@@ -1,11 +1,13 @@
 export {
   ManifestError,
   frameUrl,
+  lightVariant,
   parseManifest,
   posterUrl,
   selectFrameSet,
   sortSets,
   type FrameSet,
+  type LightSet,
   type SequenceManifest,
 } from "./manifest.js";
 export {
@@ -20,4 +22,10 @@ export {
 } from "./poster.js";
 export { clamp, coarseToFineOrder, frameIndexFromProgress, nearestLoaded, progressFromRect } from "./math.js";
 export { spanPage } from "./span.js";
-export { PROGRESS_CSS_VAR, ScrollSequence, findStickyBlocker, type ScrollSequenceOptions } from "./sequence.js";
+export {
+  PROGRESS_CSS_VAR,
+  ScrollSequence,
+  findStickyBlocker,
+  isSlowConnection,
+  type ScrollSequenceOptions,
+} from "./sequence.js";

@@ -121,6 +121,8 @@ scrollframe <video> [options]
       --ffmpeg <path>     ffmpeg binary (default: FFMPEG_PATH, bundled ffmpeg-static, then PATH)
       --force             Overwrite a non-empty output folder
   -y, --yes               Do not ask: only frames, or set up with --framework, -o and --base-url
+      --no-light-sets     Do not add the lighter sets (0.6 of each size) that the player
+                          uses only on a slow connection (Chrome/Android report it)
       --framework <name>  next, react, angular, vue or html (instead of the suggestion)
       --name <Name>       Component name (default: from the video, e.g. HeroSequence)
       --no-install        Do not install the scrollframe package
@@ -130,6 +132,7 @@ By default the CLI follows the video:
 
 - **Frames:** 15 per second (at least 120, never more than the video has), over 40vh of scroll per second (at least 300vh). Two minutes are 1800 frames: the page downloads a coarse pass and then only what is near the scroll, and keeps about two dozen of them decoded.
 - **Sizes:** full frames at 1920 and 2560 px, and for portrait screens a 3:5 crop (phones) and a 4:5 crop (tablets) of the centre, the part `object-fit: cover` would show anyway. The page picks by the shape and pixel density of the screen.
+- **Light sets:** each size also gets a lighter copy at 0.6 of its width and height (same crop and quality; none under 320 px wide), in `mobile-light/`, `tablet-light/` and so on, listed under `lightSets` in `manifest.json` with the `base` set it replaces. The player uses one instead of its base only when the browser reports a slow connection through the Network Information API (Chrome and Android); on fast connections and in Safari or Firefox nothing changes. They add to the deploy, not to what a visitor on a fast connection downloads. `--no-light-sets` leaves them out; `--widths` never makes them.
 - With `--widths` you get three uncropped sizes picked by viewport width instead: mobile ≤ 767px, tablet ≤ 1279px, desktop above.
 
 Frames are never upscaled beyond the source video. Expect about 4.5 MB per second of video in the deploy (two minutes of 4K: about 530 MB); a visitor downloads a fraction of it.
@@ -285,7 +288,7 @@ pnpm e2e         # packs the tarballs, installs them in a throwaway app and runs
 | Coverage (all `packages/*/src`) | lines 98%, statements 98%, branches 93%, functions 99% | `vitest.config.ts` |
 | `@scrollframe/core` `dist/index.js` | 9600 B gzip | `scripts/check-size.mjs` |
 | `@scrollframe/react` `dist/index.js` | 1150 B gzip | `scripts/check-size.mjs` |
-| `@scrollframe/element` `dist/index.global.js` | 8600 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/element` `dist/index.global.js` | 9000 B gzip | `scripts/check-size.mjs` |
 
 `pnpm size` never builds, and fails when an entry is missing, empty or over budget. To check another checkout, pass its root: `node scripts/check-size.mjs <repo-root>`.
 

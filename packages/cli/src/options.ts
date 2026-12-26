@@ -20,6 +20,8 @@ Options:
       --ffmpeg <path>     ffmpeg binary (default: FFMPEG_PATH, bundled ffmpeg-static, then PATH)
       --force             Overwrite a non-empty output folder
   -y, --yes               Do not ask: only frames, or set up with --framework, -o and --base-url
+      --no-light-sets     Do not add the lighter sets (0.6 of each size) that the player
+                          uses only on a slow connection (Chrome/Android report it)
       --framework <name>  next, react, angular, vue or html (instead of the suggestion)
       --name <Name>       Component name (default: from the video, e.g. HeroSequence)
       --no-install        Do not install the scrollframe package
@@ -36,6 +38,8 @@ export interface GenerateOptions {
   lossless: boolean;
   ffmpeg?: string;
   force: boolean;
+  /** Adds a light set per adaptive set (not with --widths). Absent means true. */
+  lightSets?: boolean;
   /**
    * What was left to follow the video; `frames`, `widths` and `quality` then only hold fallbacks.
    * Without it, those three are used as they are.
@@ -116,6 +120,7 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
       framework: { type: "string" },
       name: { type: "string" },
       "no-install": { type: "boolean", default: false },
+      "no-light-sets": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -150,6 +155,7 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
       lossless: values.lossless,
       ffmpeg: values.ffmpeg,
       force: values.force,
+      lightSets: !values["no-light-sets"],
       auto: {
         frames: values.frames === undefined,
         sets: values.widths === undefined,
@@ -263,11 +269,68 @@ export function planSets(widths: [number, number, number]): Omit<FrameSet, "heig
   return BREAKPOINTS.map((bp, i) => ({ ...bp, width: widths[i]!, dir: bp.name }));
 }
 
+/**
+ * A lighter copy of a set, which the player uses instead of `base` only on a slow connection.
+ * It inherits the viewport limits of its base. Mirrors the core's optional manifest field.
+ */
+export interface LightFrameSet {
+  name: string;
+  dir: string;
+  width: number;
+  height: number;
+  base: string;
+}
+
+export interface PlannedLightSet extends LightFrameSet {
+  quality: number;
+}
+
+/** A manifest as the CLI writes it: `lightSets` only when there are some. */
+export type GeneratedManifest = SequenceManifest & { lightSets?: LightFrameSet[] };
+
+/** Light sets are this fraction of their base: measured to start about 2 s sooner on a slow link. */
+const LIGHT_SCALE = 0.6;
+/** Narrower than this, a light set would look too soft to be worth its folder. */
+const LIGHT_MIN_WIDTH = 320;
+
+const even = (value: number) => 2 * Math.round(value / 2);
+
+/** One light set per set: 0.6 of its size, even, same shape and quality; none under 320 px wide. */
+export function planLightSets(sets: PlannedSet[]): PlannedLightSet[] {
+  return sets.flatMap((set) => {
+    const width = even(set.width * LIGHT_SCALE);
+    if (width < LIGHT_MIN_WIDTH) return [];
+    const name = `${set.name}-light`;
+    return [{ name, dir: name, width, height: even((width * set.height) / set.width), base: set.name, quality: set.quality }];
+  });
+}
+
+/**
+ * Everything to encode for frames of `width` x `height`: the sets, and in adaptive mode (no
+ * --widths) their light sets unless --no-light-sets.
+ */
+export function planOutputSets(
+  options: Pick<GenerateOptions, "widths" | "quality" | "auto" | "lightSets">,
+  width: number,
+  height: number,
+): { sets: PlannedSet[]; lightSets: PlannedLightSet[] } {
+  const adaptive = options.auto?.sets === true;
+  const planned = adaptive
+    ? planAdaptiveSets(width, height)
+    : planSets(options.widths).map((set): PlannedSet => {
+        const w = Math.min(set.width, width);
+        return { ...set, width: w, height: Math.round((w * height) / width), quality: options.quality };
+      });
+  const sets = options.auto?.quality ? planned : planned.map((set) => ({ ...set, quality: options.quality }));
+  return { sets, lightSets: adaptive && options.lightSets !== false ? planLightSets(sets) : [] };
+}
+
 export function buildManifest(
   options: Pick<GenerateOptions, "baseUrl">,
   frameCount: number,
   sets: FrameSet[],
-): SequenceManifest {
+  lightSets: LightFrameSet[] = [],
+): GeneratedManifest {
   return {
     version: 1,
     frameCount,
@@ -276,5 +339,6 @@ export function buildManifest(
     padding: Math.max(4, String(frameCount - 1).length),
     poster: "poster.webp",
     sets,
+    ...(lightSets.length > 0 ? { lightSets } : {}),
   };
 }

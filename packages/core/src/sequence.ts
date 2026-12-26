@@ -1,4 +1,4 @@
-import { frameUrl, selectFrameSet, type FrameSet, type SequenceManifest } from "./manifest.js";
+import { frameUrl, lightVariant, selectFrameSet, type FrameSet, type SequenceManifest } from "./manifest.js";
 import { spanPage } from "./span.js";
 import { clamp, coarseToFineOrder, frameIndexFromProgress, nearestLoaded, progressFromRect } from "./math.js";
 
@@ -20,6 +20,11 @@ export interface ScrollSequenceOptions {
   fullWidth?: boolean;
   /** How far before the viewport preloading starts (IntersectionObserver rootMargin). Default "100% 0px". */
   preloadMargin?: string;
+  /**
+   * When to use the manifest's `lightSets`: "auto" on a slow connection reported by the Network
+   * Information API, "always" or "never". Decided once, at construction. Default "auto".
+   */
+  lightSets?: "auto" | "always" | "never";
   onProgress?: (progress: number, frameIndex: number) => void;
   /** Called once the first sequence frame is painted on the canvas. */
   onReady?: () => void;
@@ -143,6 +148,18 @@ function prefersStaticMedia(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches || connection?.saveData === true;
 }
 
+/**
+ * A connection reported slow by the Network Information API: `effectiveType` slow-2g, 2g or 3g, or a
+ * `downlink` (Mbps) over 0 and under 5. Without the API (Safari, Firefox), not slow.
+ */
+export function isSlowConnection(connection?: { effectiveType?: unknown; downlink?: unknown } | null): boolean {
+  const { effectiveType, downlink } = connection ?? {};
+  return (
+    ["slow-2g", "2g", "3g"].includes(effectiveType as string) ||
+    (typeof downlink === "number" && downlink > 0 && downlink < 5)
+  );
+}
+
 const SCROLL_CONTAINER = new Set(["hidden", "auto", "scroll"]);
 
 const describeElement = (el: Element) =>
@@ -180,6 +197,8 @@ export class ScrollSequence {
     ScrollSequenceOptions;
   private readonly ctx: CanvasRenderingContext2D | null;
   private set: FrameSet;
+  /** Light sets are used, decided once at construction. */
+  private readonly light: boolean;
   /** Downloaded, still compressed. */
   private frames: (HTMLImageElement | Blob | null)[] = [];
   /** Compressed bytes of each downloaded frame; 0 when unknown. */
@@ -245,6 +264,10 @@ export class ScrollSequence {
       preloadMargin: options.preloadMargin ?? "100% 0px",
     };
     this.ctx = options.canvas.getContext("2d");
+    const mode = options.lightSets;
+    this.light =
+      mode === "always" ||
+      (mode !== "never" && isSlowConnection((navigator as Navigator & { connection?: object }).connection));
     this.set = this.pickSet();
     this.applyCanvasSize();
     this.offThread = decodesOffThread(frameUrl(options.manifest, this.set, 0, options.baseUrl));
@@ -340,7 +363,9 @@ export class ScrollSequence {
   }
 
   private pickSet(): FrameSet {
-    return selectFrameSet(this.options.manifest, window.innerWidth, window.innerHeight, window.devicePixelRatio);
+    const { manifest } = this.options;
+    const set = selectFrameSet(manifest, window.innerWidth, window.innerHeight, window.devicePixelRatio);
+    return lightVariant(manifest, set, this.light);
   }
 
   private applyCanvasSize(): void {
