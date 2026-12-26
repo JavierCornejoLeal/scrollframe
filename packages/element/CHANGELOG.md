@@ -1,5 +1,13 @@
 # @scrollframe/element
 
+## 0.6.0
+
+### Patch Changes
+
+- Updated dependencies [8b705cf]
+- Updated dependencies [d9c1ee5]
+  - @scrollframe/core@0.6.0
+
 ## 0.5.0
 
 ### Minor Changes
