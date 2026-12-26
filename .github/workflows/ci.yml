@@ -157,6 +157,47 @@ jobs:
         node: [22]
     steps: *cli-steps
 
+  # The advisory macOS jobs never turn the run red, so a macOS-only failure would stay quiet until release
+  # verification. Reads their real conclusions from the API (continue-on-error hides them from `needs`) and
+  # reports them as a warning annotation and in the job summary. Never fails, and CI passed does not wait for it.
+  macos-advisory-report:
+    name: macOS advisory report
+    if: ${{ always() && !inputs.require-macos }}
+    needs: [unit-macos-pr, cli-macos-pr]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          REPO: ${{ github.repository }}
+        run: |
+          if ! jobs=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --paginate \
+            --jq '.jobs[] | select(.name | test("macOS ARM64.*advisory")) | "\(.name)\t\(.conclusion // .status)\t\(.runner_name // "")"'); then
+            echo "::warning title=macOS advisory report unavailable::Could not read this run's jobs from the API; check the macOS advisory jobs by hand."
+            exit 0
+          fi
+          found=$(printf '%s\n' "$jobs" | grep -c . || true)
+          if [ "$found" -lt 2 ]; then
+            echo "::warning title=macOS advisory report incomplete::Expected 2 macOS advisory jobs, found $found. Were they renamed? Update the name filter in this job."
+          fi
+          {
+            echo "### macOS advisory jobs"
+            echo "| Job | Result | Runner |"
+            echo "| --- | --- | --- |"
+            printf '%s\n' "$jobs" | awk -F'\t' 'NF { printf "| %s | %s | %s |\n", $1, $2, ($3 == "" ? "none assigned" : $3) }'
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$jobs" | while IFS=$'\t' read -r name result runner; do
+            [ -n "$name" ] || continue
+            if [ "$result" != "success" ]; then
+              if [ -z "$runner" ]; then why="no macOS runner was assigned"; else why="it ran and did not pass"; fi
+              echo "::warning title=macOS advisory job: $result::$name ended $result ($why). Release verification requires it."
+            fi
+          done
+
   # npm 12+ blocks dependency install scripts by default, so ffmpeg-static ships no binary.
   # Proves the CLI explains it and that both documented fixes work. No ffmpeg on PATH.
   npm-blocked-scripts:
