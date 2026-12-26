@@ -186,6 +186,9 @@ describe("light sets", () => {
     [[light, { ...light, base: "tv" }], "lightSets[1].base must name a set."],
     [[{ ...light, width: 1296 }], "lightSets[0] must be smaller than its base."],
     [[{ ...light, height: 2400 }], "lightSets[0] must be smaller than its base."],
+    [[light, { ...light, name: "other", dir: "other" }], "lightSets[1].base already has a light set."],
+    [[{ ...light, dir: "mobile" }], "lightSets[0].dir is already used."],
+    [[light, { ...withLight.lightSets[1], dir: light.dir }], "lightSets[1].dir is already used."],
   ])("refuses lightSets %j", (lightSets, message) => {
     expect(() => parseManifest({ ...adaptive, lightSets })).toThrowError(new ManifestError(message));
   });

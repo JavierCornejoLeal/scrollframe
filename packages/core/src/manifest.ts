@@ -91,7 +91,8 @@ export function parseManifest(input: unknown): SequenceManifest {
   }
   const lightSets = input.lightSets ?? [];
   if (!Array.isArray(lightSets)) throw new ManifestError("`lightSets` must be an array.");
-  // Messages shaped like those of `sets`, which gzip shares.
+  // Messages shaped like those of `sets`, which gzip shares. One light set per base, every folder its own.
+  const dirs = sets.map((s) => s.dir);
   const light = lightSets.map((set, i): LightSet => {
     if (!isObject(set)) throw new ManifestError(`lightSets[${i}] must be an object.`);
     const { name, dir, width, height, base } = set;
@@ -104,6 +105,11 @@ export function parseManifest(input: unknown): SequenceManifest {
     const of = sets.find((s) => s.name === base);
     if (!of) throw new ManifestError(`lightSets[${i}].base must name a set.`);
     if (width >= of.width || height >= of.height) throw new ManifestError(`lightSets[${i}] must be smaller than its base.`);
+    if (dirs.includes(dir)) throw new ManifestError(`lightSets[${i}].dir is already used.`);
+    if (lightSets.findIndex((l) => isObject(l) && l.base === base) < i) {
+      throw new ManifestError(`lightSets[${i}].base already has a light set.`);
+    }
+    dirs.push(dir);
     return { name, dir, width, height, base: of.name };
   });
 
