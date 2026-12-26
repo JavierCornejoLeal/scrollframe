@@ -175,8 +175,15 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
           REPO: ${{ github.repository }}
         run: |
-          jobs=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --paginate \
-            --jq '.jobs[] | select(.name | test("macOS ARM64.*advisory")) | "\(.name)\t\(.conclusion // .status)\t\(.runner_name // "")"')
+          if ! jobs=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --paginate \
+            --jq '.jobs[] | select(.name | test("macOS ARM64.*advisory")) | "\(.name)\t\(.conclusion // .status)\t\(.runner_name // "")"'); then
+            echo "::warning title=macOS advisory report unavailable::Could not read this run's jobs from the API; check the macOS advisory jobs by hand."
+            exit 0
+          fi
+          found=$(printf '%s\n' "$jobs" | grep -c . || true)
+          if [ "$found" -lt 2 ]; then
+            echo "::warning title=macOS advisory report incomplete::Expected 2 macOS advisory jobs, found $found. Were they renamed? Update the name filter in this job."
+          fi
           {
             echo "### macOS advisory jobs"
             echo "| Job | Result | Runner |"
