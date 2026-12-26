@@ -140,15 +140,16 @@ describe.skipIf(!hasFfmpeg)("generateSequence writes the light sets", () => {
     expect(result.manifest).toEqual(manifest);
     for (const set of manifest.lightSets) {
       expect(readdirSync(join(out, set.dir)).sort()).toEqual(["frame-0000.webp", "frame-0001.webp", "frame-0002.webp", "frame-0003.webp", "poster.webp"]);
-      const { width, height } = await sharp(join(out, set.dir, "frame-0003.webp")).metadata();
+      const { width, height } = await sharp(readFileSync(join(out, set.dir, "frame-0003.webp"))).metadata();
       expect([width, height]).toEqual([set.width, set.height]);
       expect(result.bytesBySet[set.name]).toBeGreaterThan(0);
       expect(lines.some((line) => new RegExp(`^\\s+${set.name}\\s+${set.width}x${set.height}\\s`).test(line))).toBe(true);
     }
 
-    // Same crop as the tablet set: its frame scaled down looks like the light one.
+    // Same crop as the tablet set: its frame scaled down looks like the light one. Frames are read into buffers:
+    // sharp opening a path keeps it open on Windows, and the --force test below then cannot rename the folder.
     const pixels = async (file: string) =>
-      (await sharp(file).resize(346, 432, { fit: "fill" }).removeAlpha().raw().toBuffer()) as Buffer;
+      (await sharp(readFileSync(file)).resize(346, 432, { fit: "fill" }).removeAlpha().raw().toBuffer()) as Buffer;
     const [tablet, tabletLight] = await Promise.all([
       pixels(join(out, "tablet", "frame-0000.webp")),
       pixels(join(out, "tablet-light", "frame-0000.webp")),
