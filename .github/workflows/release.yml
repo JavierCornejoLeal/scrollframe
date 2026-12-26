@@ -50,8 +50,11 @@ jobs:
   verify-release:
     needs: version
     if: needs.version.outputs.hasChangesets == 'false' && needs.version.outputs.isReleaseMerge == 'true'
+    # A called workflow may not ask for more than its caller grants, even for a job it skips: CI's
+    # `macOS advisory report` job asks for `actions: read`, and without it this whole workflow fails to start.
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
     with:
       require-macos: true
