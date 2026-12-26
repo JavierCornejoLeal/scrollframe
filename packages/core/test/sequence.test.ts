@@ -877,7 +877,9 @@ describe("fluid scrolling", () => {
 
   describe("progressive preload of 61–300 frames", () => {
     beforeEach(() => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      // performance too: the engine times downloads with it, and real time between a request and its
+      // answer (a slow runner) would measure a slow link and aim a fast scroll's downloads ahead.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     });
     afterEach(() => {
       vi.useRealTimers();
