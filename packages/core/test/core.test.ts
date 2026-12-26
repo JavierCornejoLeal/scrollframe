@@ -168,7 +168,7 @@ describe("light sets", () => {
     expect(parsed.sets).toEqual(parseManifest(adaptive).sets);
   });
 
-  it.each([[undefined], [[]]])("adds no lightSets for %j, like an older manifest", (lightSets) => {
+  it.each([[undefined], [null], [[]]])("adds no lightSets for %j, like an older manifest", (lightSets) => {
     const parsed = parseManifest({ ...adaptive, lightSets });
     expect(parsed).not.toHaveProperty("lightSets");
     expect(parsed).toEqual(parseManifest(adaptive));

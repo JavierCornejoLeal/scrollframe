@@ -89,7 +89,7 @@ export function parseManifest(input: unknown): SequenceManifest {
   if (scrollLength !== undefined && (typeof scrollLength !== "string" || !CSS_LENGTH.test(scrollLength))) {
     throw new ManifestError("`scrollLength` must be a CSS length such as `630vh`.");
   }
-  const { lightSets = [] } = input;
+  const lightSets = input.lightSets ?? [];
   if (!Array.isArray(lightSets)) throw new ManifestError("`lightSets` must be an array.");
   // Messages shaped like those of `sets`, which gzip shares.
   const light = lightSets.map((set, i): LightSet => {

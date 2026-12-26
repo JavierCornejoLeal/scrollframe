@@ -84,7 +84,7 @@ export function ffmpegNotFoundMessage(ffmpeg: string, bundledBinaryBlocked: bool
 
 const OWNED_ENTRIES = ["manifest.json", "mobile", "tablet", "desktop"];
 /** Newer than the others: a folder of that name is the user's unless a sequence is there. */
-const OWNED_WITH_MANIFEST = ["large", "mobile-light", "tablet-light", "desktop-light", "large-light"];
+const OWNED_WITH_MANIFEST = ["large", ...[...OWNED_ENTRIES.slice(1), "large"].map((name) => `${name}-light`)];
 
 /** Validates the output folder and returns the scrollframe-owned entries it already contains. */
 async function checkOutput(out: string, force: boolean): Promise<string[]> {
