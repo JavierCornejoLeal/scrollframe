@@ -32,6 +32,7 @@ describe("parseCliArgs", () => {
       lossless: false,
       ffmpeg: undefined,
       force: false,
+      lightSets: true,
       // Nothing was given, so frames, sets and quality follow the video.
       auto: { frames: true, sets: true, quality: true },
     });

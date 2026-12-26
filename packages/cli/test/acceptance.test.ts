@@ -956,7 +956,8 @@ describe("the printed retry repeats what was given", () => {
     [["-f", "120"], ["--frames", "120"], ["--quality", "--widths"]],
     [["-w", "720,1280,1920"], ["--widths", "720,1280,1920"], ["--frames", "--quality"]],
     [["-w", "720,1280,1920", "-q", "80"], ["--widths"], ["--quality"]],
-    [[], [], ["--frames", "--quality", "--widths"]],
+    [[], [], ["--frames", "--quality", "--widths", "--no-light-sets"]],
+    [["--no-light-sets"], ["--no-light-sets"], ["--frames", "--quality", "--widths"]],
   ])("%j", async (given, present, absent) => {
     const argv = retryOf((await run(project(next()), ["n"], given)).stdout);
     for (const word of present) expect(argv).toContain(word);

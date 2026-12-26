@@ -4,7 +4,7 @@ import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import type { FrameSet, SequenceManifest } from "@scrollframe/core";
+import type { FrameSet } from "@scrollframe/core";
 import sharp from "sharp";
 import {
   UsageError,
@@ -13,16 +13,16 @@ import {
   framesFor,
   parseDuration,
   parseFrameRate,
-  planAdaptiveSets,
-  planSets,
+  planOutputSets,
   samplingFps,
   scrollLengthFor,
   type GenerateOptions,
-  type PlannedSet,
+  type GeneratedManifest,
+  type LightFrameSet,
 } from "./options.js";
 
 export interface GenerateResult {
-  manifest: SequenceManifest;
+  manifest: GeneratedManifest;
   manifestPath: string;
   bytesBySet: Record<string, number>;
 }
@@ -84,7 +84,7 @@ export function ffmpegNotFoundMessage(ffmpeg: string, bundledBinaryBlocked: bool
 
 const OWNED_ENTRIES = ["manifest.json", "mobile", "tablet", "desktop"];
 /** Newer than the others: a folder of that name is the user's unless a sequence is there. */
-const OWNED_WITH_MANIFEST = ["large"];
+const OWNED_WITH_MANIFEST = ["large", "mobile-light", "tablet-light", "desktop-light", "large-light"];
 
 /** Validates the output folder and returns the scrollframe-owned entries it already contains. */
 async function checkOutput(out: string, force: boolean): Promise<string[]> {
@@ -305,15 +305,18 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
     });
 
     const base = buildManifest(options, frames, []);
-    let sets: PlannedSet[] = [];
+    let sets: FrameSet[] = [];
+    let lightSets: LightFrameSet[] = [];
+    /** What each folder is encoded from: a light set is cut like its base, then made smaller. */
+    let encodings: { name: string; dir: string; width: number; height: number; quality: number; crop: FrameSet | null }[] = [];
     const bytesBySet: Record<string, number> = {};
     const encode = async ({ data, width, height }: RawFrame, index: number): Promise<void> => {
       const file = base.pattern.replace("{index}", String(index).padStart(base.padding, "0"));
       // One set after another: the frames themselves are what runs in parallel.
-      for (const set of sets) {
+      for (const set of encodings) {
         let image = sharp(data, { raw: { width, height, channels: 3 } });
-        if (set.maxAspectRatio !== undefined) {
-          const kept = Math.min(width, Math.round((height * set.width) / set.height));
+        if (set.crop) {
+          const kept = Math.min(width, Math.round((height * set.crop.width) / set.crop.height));
           image = image.extract({ left: Math.floor((width - kept) / 2), top: 0, width: kept, height });
         }
         const target = join(staging, set.dir, file);
@@ -337,14 +340,15 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
     try {
       for await (const frame of readPpm(child.stdout)) {
         if (count === 0) {
-          const planned = adaptive
-            ? planAdaptiveSets(frame.width, frame.height)
-            : planSets(options.widths).map((set): PlannedSet => {
-                const width = Math.min(set.width, frame.width);
-                return { ...set, width, height: Math.round((width * frame.height) / frame.width), quality: options.quality };
-              });
-          sets = options.auto?.quality ? planned : planned.map((set) => ({ ...set, quality: options.quality }));
-          for (const set of sets) await mkdir(join(staging, set.dir), { recursive: true });
+          const planned = planOutputSets(options, frame.width, frame.height);
+          const cropOf = (set: FrameSet | undefined) => (set?.maxAspectRatio !== undefined ? set : null);
+          encodings = [
+            ...planned.sets.map((set) => ({ ...set, crop: cropOf(set) })),
+            ...planned.lightSets.map((set) => ({ ...set, crop: cropOf(planned.sets.find((s) => s.name === set.base)) })),
+          ];
+          sets = planned.sets.map(({ quality: _quality, ...set }): FrameSet => set);
+          lightSets = planned.lightSets.map(({ quality: _quality, ...set }): LightFrameSet => set);
+          for (const set of encodings) await mkdir(join(staging, set.dir), { recursive: true });
         }
         const work = encode(frame, count++)
           .catch((error: unknown) => {
@@ -365,11 +369,13 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
     if ((await exited) !== 0) throw new Error(`ffmpeg failed:\n${stderr}`);
     if (count < 2) throw new UsageError("The video produced fewer than 2 frames.");
 
-    for (const set of sets) {
-      log(`  ${set.name.padEnd(8)} ${set.width}x${set.height}  ${((bytesBySet[set.name] ?? 0) / 1024 / 1024).toFixed(1)} MB`);
+    const column = Math.max(8, ...encodings.map((set) => set.name.length));
+    for (const set of encodings) {
+      log(`  ${set.name.padEnd(column)} ${set.width}x${set.height}  ${((bytesBySet[set.name] ?? 0) / 1024 / 1024).toFixed(1)} MB`);
     }
-    const manifest: SequenceManifest = {
-      ...buildManifest(options, count, sets.map(({ quality: _quality, ...set }): FrameSet => set)),
+    if (lightSets.length > 0) log("  (*-light: used instead of their set only on a slow connection)");
+    const manifest: GeneratedManifest = {
+      ...buildManifest(options, count, sets, lightSets),
       padding: base.padding, // the one the files were named with
       // Every CLI run: the duration is known whatever decided the frames and sizes. API callers without `auto` keep 0.4.0's manifest.
       ...(options.auto ? { scrollLength: scrollLengthFor(duration) } : {}),

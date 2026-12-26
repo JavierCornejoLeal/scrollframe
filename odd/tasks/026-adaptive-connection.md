@@ -14,7 +14,7 @@ Risk: engine behavior (item 3 if shared set selection changes for existing users
 - [x] T2 S1–S2 Measure on the slow-link benchmark whether a lower set on constrained connections improves fluidity, and what it costs in sharpness · parent · scratch · see L3–L4
 - [x] T3 S1–S2 If T2 shows a gain: implement with tests, gate and docs; else record the result · parent · gain shown (L4); user chose S4 (L5); implementation split into T4–T6
 - [ ] T4 S4 Core: parse optional `lightSets`, pick the light variant at start on a slow connection, `lightSets` option, tests, core README · worker (packages/core/**)
-- [ ] T5 S4 CLI: generate one light set per adaptive set, write `lightSets`, `--no-light-sets`, help, tests, README · worker (packages/cli/**, README.md)
+- [x] T5 S4 CLI: generate one light set per adaptive set, write `lightSets`, `--no-light-sets`, help, tests, README · worker (packages/cli/**, README.md)
 - [ ] T6 S4 Integration: build, full test suite, CLI end-to-end output read by the new core, slow-link benchmark with and without the light set, changeset, PR · parent
 
 ## Log
@@ -34,3 +34,4 @@ Risk: engine behavior (item 3 if shared set selection changes for existing users
   - Light mode: new ScrollSequence option `lightSets: "auto" | "always" | "never"` (default "auto"). "auto" = slow connection reported by `navigator.connection`: `effectiveType` is "slow-2g", "2g" or "3g", or `downlink` is a number > 0 and < 5 (Mbps). No Network Information API (Safari, Firefox) = not slow. Save-Data and reduced motion keep showing the poster only (unchanged, checked first).
   - CLI: in adaptive mode (default, no --widths) every planned set gets a light set: width = even round(width × 0.6), height scaled and even, same quality and crop, name and dir `${name}-light`, `base: name`; skipped when the light width would be < 320. `--no-light-sets` disables them. With --widths: no light sets. Encoding reuses the same frame pipeline. Output and summary list the light sets.
   - The 0.6 factor comes from L4 (648 -> 390 measured). Measurement profile for T6: L3/L4 harness.
+- L7: T5 done (worker). packages/cli: planLightSets/planOutputSets in options.ts, buildManifest writes `lightSets` after `sets` only when non-empty, generate.ts encodes them with the base's crop, `*-light` folders are owned with the manifest (so --force removes stale ones), retry command repeats --no-light-sets, help and READMEs. RED 15 failures, GREEN 430/430 CLI tests, typecheck and lint 0. Real run on a 1920x1080 clip: mobile-light 388x646, tablet-light 518x648, desktop-light 1152x648. The `sets` plan is pinned unchanged.

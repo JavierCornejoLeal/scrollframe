@@ -32,6 +32,7 @@ export function retryCommand(
     if (options.quality !== DEFAULT_QUALITY) args.push("--quality", String(options.quality));
     if (widths !== DEFAULT_WIDTHS) args.push("--widths", widths);
   }
+  if (options.lightSets === false) args.push("--no-light-sets");
   if (options.lossless) args.push("--lossless");
   if (options.ffmpeg) args.push("--ffmpeg", options.ffmpeg);
   if (flags.name) args.push("--name", flags.name);
