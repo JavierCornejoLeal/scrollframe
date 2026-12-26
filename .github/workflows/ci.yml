@@ -26,7 +26,8 @@ jobs:
   # The workspace tooling (pnpm 11) needs Node >= 22.13; Node 20 users are covered by cli-e2e.
   unit:
     name: unit (${{ matrix.os }}, node ${{ matrix.node }})
-    # macOS runs on the maintainer's Mac (self-hosted runner labelled scrollframe-mac; see README, CI).
+    # macOS runs on the maintainer's Mac (self-hosted runner labelled scrollframe-mac; see docs/mac-runner.md).
+    # Only release verification puts macOS in this matrix (require-macos), so it never runs a pull request.
     runs-on: ${{ matrix.os == 'macos-latest' && fromJSON('["self-hosted","macOS","ARM64","scrollframe-mac"]') || matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -122,7 +123,8 @@ jobs:
   cli-e2e:
     name: cli e2e (${{ matrix.os }}, node ${{ matrix.node }})
     needs: package
-    # macOS runs on the maintainer's Mac (self-hosted runner labelled scrollframe-mac; see README, CI).
+    # macOS runs on the maintainer's Mac (self-hosted runner labelled scrollframe-mac; see docs/mac-runner.md).
+    # Only release verification puts macOS in this matrix (require-macos), so it never runs a pull request.
     runs-on: ${{ matrix.os == 'macos-latest' && fromJSON('["self-hosted","macOS","ARM64","scrollframe-mac"]') || matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -296,6 +298,5 @@ jobs:
         run: |
           echo "Results: $RESULTS"
           for result in $RESULTS; do
-            # skipped: a pull request from a fork, which never runs on the Mac.
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then exit 1; fi
+            if [ "$result" != "success" ]; then exit 1; fi
           done
