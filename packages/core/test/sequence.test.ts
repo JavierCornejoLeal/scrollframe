@@ -109,7 +109,8 @@ function flushFrames() {
   for (const cb of queue) cb(0);
 }
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** A macrotask, so promise chains settle; under fake timers, the same without moving the fake clock. */
+const tick = () => (vi.isFakeTimers() ? vi.advanceTimersByTimeAsync(0) : new Promise((resolve) => setTimeout(resolve, 0)));
 
 async function load(url: string) {
   const entry = FakeImage.pending.get(url);
@@ -810,8 +811,20 @@ describe("fluid scrolling", () => {
     [...Array(frameCount).keys()].filter((i) => i % stride === 0 || i === frameCount - 1 || i === from);
   const sorted = (urls: string[]) => urls.map(at).sort((a, b) => a - b);
   const drawn = () => at((drawImage.mock.calls.at(-1)![0] as FakeImage).src);
+  /**
+   * For a test that expects only the startup downloads: the 2.5 s refinement and the retry backoff run
+   * on a clock that does not move, so a slow runner cannot reach them, and real time between a request
+   * and its answer measures no slow link.
+   */
+  const freezeClock = () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+  };
 
   it.each([61, 120, 240, 300])("a sequence of %i frames downloads every 4th frame, the last and the start until the scroll moves", async (frameCount) => {
+    freezeClock();
     create({ manifest: short(frameCount) }).engine.start();
     FakeObserver.instances[0]!.intersect();
     await downloadAll();
@@ -823,6 +836,7 @@ describe("fluid scrolling", () => {
   });
 
   it("once the scroll moves, a short sequence downloads where it goes first, then every frame", async () => {
+    freezeClock();
     create({ manifest: short(240) }).engine.start();
     FakeObserver.instances[0]!.intersect();
     await downloadAll();
@@ -842,6 +856,7 @@ describe("fluid scrolling", () => {
   });
 
   it("a short sequence restored halfway down downloads around where it stands and shows that exact frame", async () => {
+    freezeClock();
     rect.top = -1010; // frame 121, between the startup frames
     create({ manifest: short(240) }).engine.start();
     FakeObserver.instances[0]!.intersect();
@@ -859,6 +874,7 @@ describe("fluid scrolling", () => {
   });
 
   it("a short sequence keeps the same startup frames across a resize and a retry", async () => {
+    freezeClock();
     create({ manifest: short(240) }).engine.start();
     FakeObserver.instances[0]!.intersect();
     setViewport(1440);
@@ -1339,7 +1355,6 @@ describe("decoded memory", () => {
         await complete();
         flushFrames();
       }
-      console.log("J", to, drawImage.mock.calls.slice(first).map(([b]) => (b as Bitmap).index).join(","));
       const indices = drawImage.mock.calls.slice(first).map(([bitmap]) => (bitmap as Bitmap).index);
       return { distinct: new Set(indices).size, end: drawn().index };
     }
