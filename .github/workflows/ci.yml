@@ -26,7 +26,8 @@ jobs:
   # The workspace tooling (pnpm 11) needs Node >= 22.13; Node 20 users are covered by cli-e2e.
   unit:
     name: unit (${{ matrix.os }}, node ${{ matrix.node }})
-    runs-on: ${{ matrix.os }}
+    # macOS runs on the maintainer's Mac (self-hosted runner labelled scrollframe-mac; see README, CI).
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON('["self-hosted","macOS","ARM64","scrollframe-mac"]') || matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -49,11 +50,12 @@ jobs:
 
   # Keep failures visible, but don't make CI passed wait for a macOS runner outside a release.
   unit-macos-pr:
-    if: ${{ !inputs.require-macos }}
+    # The Mac runs only trusted code: never a pull request from a fork.
+    if: ${{ !inputs.require-macos && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     name: unit (macOS ARM64, node 22, advisory)
     # Advisory: a failure (or no macOS runner) is shown on the job but never turns the run red.
     continue-on-error: true
-    runs-on: macos-latest
+    runs-on: [self-hosted, macOS, ARM64, scrollframe-mac]
     timeout-minutes: 15
     strategy:
       matrix:
@@ -120,7 +122,8 @@ jobs:
   cli-e2e:
     name: cli e2e (${{ matrix.os }}, node ${{ matrix.node }})
     needs: package
-    runs-on: ${{ matrix.os }}
+    # macOS runs on the maintainer's Mac (self-hosted runner labelled scrollframe-mac; see README, CI).
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON('["self-hosted","macOS","ARM64","scrollframe-mac"]') || matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -145,12 +148,13 @@ jobs:
 
   # Exercise the same packed CLI without making PRs or main wait for a macOS runner.
   cli-macos-pr:
-    if: ${{ !inputs.require-macos }}
+    # The Mac runs only trusted code: never a pull request from a fork.
+    if: ${{ !inputs.require-macos && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     name: cli e2e (macOS ARM64, node 22, advisory)
     # Advisory: a failure (or no macOS runner) is shown on the job but never turns the run red.
     continue-on-error: true
     needs: package
-    runs-on: macos-latest
+    runs-on: [self-hosted, macOS, ARM64, scrollframe-mac]
     timeout-minutes: 15
     strategy:
       matrix:
@@ -192,8 +196,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "$jobs" | while IFS=$'\t' read -r name result runner; do
             [ -n "$name" ] || continue
-            if [ "$result" != "success" ]; then
-              if [ -z "$runner" ]; then why="no macOS runner was assigned"; else why="it ran and did not pass"; fi
+            # skipped: a pull request from a fork, which never runs on the Mac.
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              if [ -z "$runner" ]; then why="no runner picked it up: is the Mac runner online?"; else why="it ran and did not pass"; fi
               echo "::warning title=macOS advisory job: $result::$name ended $result ($why). Release verification requires it."
             fi
           done
@@ -291,5 +296,6 @@ jobs:
         run: |
           echo "Results: $RESULTS"
           for result in $RESULTS; do
-            if [ "$result" != "success" ]; then exit 1; fi
+            # skipped: a pull request from a fork, which never runs on the Mac.
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then exit 1; fi
           done
