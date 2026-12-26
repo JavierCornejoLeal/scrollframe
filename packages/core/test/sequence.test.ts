@@ -290,6 +290,88 @@ describe("ScrollSequence engine", () => {
   });
 });
 
+describe("light sets on a slow connection", () => {
+  const light = parseManifest({
+    ...manifest,
+    lightSets: [
+      { name: "mobile-light", dir: "ml", width: 432, height: 243, base: "mobile" },
+      { name: "desktop-light", dir: "dl", width: 1152, height: 648, base: "desktop" },
+    ],
+  });
+  const connect = (connection: object) => vi.stubGlobal("navigator", { connection });
+
+  async function startNear(extra: Partial<ScrollSequenceOptions>) {
+    const result = create({ manifest: light, ...extra });
+    result.engine.start();
+    FakeObserver.instances[0]!.intersect();
+    await tick();
+    return result;
+  }
+
+  it.each([
+    ["always", {}],
+    ["auto", { effectiveType: "3g" }],
+    ["auto", { effectiveType: "4g", downlink: 1.5 }],
+  ] as const)("uses the light set with %s on %j", async (lightSets, connection) => {
+    connect(connection);
+    const { canvas } = await startNear({ lightSets });
+    expect(canvas).toMatchObject({ width: 432, height: 243 });
+    expect(FakeImage.requests.length).toBeGreaterThan(0);
+    expect(FakeImage.requests.every((url) => url.startsWith("/seq/ml/"))).toBe(true);
+  });
+
+  it("defaults to auto: the full set on a fast connection or without the Network Information API", async () => {
+    connect({ effectiveType: "4g", downlink: 10 });
+    expect(create({ manifest: light }).canvas).toMatchObject({ width: 720, height: 405 });
+    vi.stubGlobal("navigator", {});
+    const { canvas } = await startNear({});
+    expect(canvas).toMatchObject({ width: 720, height: 405 });
+    expect(FakeImage.requests.every((url) => url.startsWith("/seq/m/"))).toBe(true);
+  });
+
+  it("never ignores the light sets, even on a slow connection", async () => {
+    connect({ effectiveType: "2g" });
+    const { canvas } = await startNear({ lightSets: "never" });
+    expect(canvas).toMatchObject({ width: 720, height: 405 });
+    expect(FakeImage.requests.every((url) => url.startsWith("/seq/m/"))).toBe(true);
+  });
+
+  it("keeps the mode decided at start across a resize, with the light set of the new viewport", async () => {
+    connect({ effectiveType: "3g" });
+    const { canvas } = await startNear({});
+    connect({ effectiveType: "4g", downlink: 50 });
+    setViewport(1440);
+    window.dispatchEvent(new Event("resize"));
+    await tick();
+    expect(canvas).toMatchObject({ width: 1152, height: 648 });
+    expect(FakeImage.requests).toContain("/seq/dl/f-00.webp");
+    expect(FakeImage.requests.some((url) => url.startsWith("/seq/d/"))).toBe(false);
+  });
+
+  it("still shows only the poster under Save-Data", async () => {
+    connect({ saveData: true, effectiveType: "2g" });
+    create({ manifest: light, lightSets: "always" }).engine.start();
+    await tick();
+    expect(FakeObserver.instances).toHaveLength(0);
+    expect(FakeImage.requests).toEqual([]);
+  });
+
+  it("changes nothing for a manifest without lightSets", async () => {
+    connect({ effectiveType: "slow-2g" });
+    const { engine, canvas } = create({ lightSets: "always", concurrency: 3 });
+    engine.start();
+    FakeObserver.instances[0]!.intersect();
+    await tick();
+    expect(canvas).toMatchObject({ width: 720, height: 405 });
+    expect(FakeImage.requests).toEqual(["/seq/m/f-00.webp", "/seq/m/f-16.webp", "/seq/m/f-32.webp"]);
+    setViewport(1440);
+    window.dispatchEvent(new Event("resize"));
+    await tick();
+    expect(canvas).toMatchObject({ width: 1920, height: 1080 });
+    expect(FakeImage.requests).toContain("/seq/d/f-00.webp");
+  });
+});
+
 describe("ScrollSequence recovery", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

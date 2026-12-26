@@ -11,6 +11,16 @@ export interface FrameSet {
   maxAspectRatio?: number;
 }
 
+/** A lighter variant of a set, used on slow connections; it inherits its base's viewport limits. */
+export interface LightSet {
+  name: string;
+  dir: string;
+  width: number;
+  height: number;
+  /** `name` of the set in `sets` it replaces. */
+  base: string;
+}
+
 export interface SequenceManifest {
   version: 1;
   frameCount: number;
@@ -25,6 +35,8 @@ export interface SequenceManifest {
   sets: FrameSet[];
   /** How much scroll the sequence takes unless told otherwise, e.g. `630vh`. */
   scrollLength?: string;
+  /** Smaller variants of some `sets`, chosen instead of their base on a slow connection. */
+  lightSets?: LightSet[];
 }
 
 export class ManifestError extends Error {
@@ -77,6 +89,23 @@ export function parseManifest(input: unknown): SequenceManifest {
   if (scrollLength !== undefined && (typeof scrollLength !== "string" || !CSS_LENGTH.test(scrollLength))) {
     throw new ManifestError("`scrollLength` must be a CSS length such as `630vh`.");
   }
+  const { lightSets = [] } = input;
+  if (!Array.isArray(lightSets)) throw new ManifestError("`lightSets` must be an array.");
+  // Messages shaped like those of `sets`, which gzip shares.
+  const light = lightSets.map((set, i): LightSet => {
+    if (!isObject(set)) throw new ManifestError(`lightSets[${i}] must be an object.`);
+    const { name, dir, width, height, base } = set;
+    if (typeof name !== "string" || typeof dir !== "string") {
+      throw new ManifestError(`lightSets[${i}] needs string \`name\` and \`dir\`.`);
+    }
+    if (!isPositiveInt(width) || !isPositiveInt(height)) {
+      throw new ManifestError(`lightSets[${i}] needs positive integer \`width\` and \`height\`.`);
+    }
+    const of = sets.find((s) => s.name === base);
+    if (!of) throw new ManifestError(`lightSets[${i}].base must name a set.`);
+    if (width >= of.width || height >= of.height) throw new ManifestError(`lightSets[${i}] must be smaller than its base.`);
+    return { name, dir, width, height, base: of.name };
+  });
 
   return {
     version: 1,
@@ -87,7 +116,16 @@ export function parseManifest(input: unknown): SequenceManifest {
     poster: input.poster,
     sets: sortSets(sets),
     ...(scrollLength === undefined ? {} : { scrollLength }),
+    ...(light.length ? { lightSets: light } : {}),
   };
+}
+
+/** In light mode, the light set whose `base` is `set`, with the base's viewport limits; otherwise `set`. */
+export function lightVariant(manifest: SequenceManifest, set: FrameSet, light: boolean): FrameSet {
+  const variant = light && manifest.lightSets?.find((l) => l.base === set.name);
+  if (!variant) return set;
+  const { name, dir, width, height } = variant;
+  return { ...set, name, dir, width, height };
 }
 
 export function sortSets(sets: FrameSet[]): FrameSet[] {

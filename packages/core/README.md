@@ -14,6 +14,24 @@ The engine measures how long each download takes. When the scroll passes more fr
 
 This changes when images load, not their resolution or compression.
 
+## Light sets on slow connections
+
+A manifest can list `lightSets`: smaller variants of some of its `sets`, used instead of them on a slow connection.
+
+```json
+"lightSets": [{ "name": "mobile-light", "dir": "mobile-light", "width": 778, "height": 1296, "base": "mobile" }]
+```
+
+Each entry has a string `name` and `dir`, positive integer `width` and `height`, and a `base`: the `name` of a set in `sets`. Its width and height must both be smaller than its base's. A light set has no `maxViewportWidth` or `maxAspectRatio`: it inherits them from its base. Without `lightSets` (or with an empty list), nothing changes, and cores that predate the field ignore it.
+
+The engine first chooses a set from `sets` as usual, then, in light mode, uses the light set whose `base` is that set (if there is one). The `lightSets` option sets the mode:
+
+- `"auto"` (default): light mode when `navigator.connection` reports a slow connection: `effectiveType` is `slow-2g`, `2g` or `3g`, or `downlink` is over 0 and under 5 Mbps. Only browsers with the Network Information API (Chromium-based, such as Chrome and Chrome for Android) report it; in Safari and Firefox the full sets are always used.
+- `"always"`: always light mode.
+- `"never"`: never light mode.
+
+The mode is decided once, when the engine is created. A resize to another viewport class switches to that class's light set; a later change of connection does not switch sets. Save-Data and reduced motion still show only the poster, before any of this applies.
+
 ## Smoothing
 
 The sequence eases towards the scroll position instead of jumping to it. `smoothing` is the easing time constant in milliseconds; `0` follows the scroll exactly.
