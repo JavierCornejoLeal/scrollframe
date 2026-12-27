@@ -310,7 +310,7 @@ The macOS ARM64 unit and CLI jobs run on the maintainer's Mac, a self-hosted run
 
 The `scroll-demo-video` artifact of each run is a recording of the scroll through the test sequence.
 
-Releases use [Changesets](https://github.com/changesets/changesets): run `pnpm changeset` and merge to `main`. The release workflow opens a "chore: version packages" PR; merging it starts the publish job, which waits for the owner's approval on the protected `npm` environment before publishing to npm (requires the `NPM_TOKEN` secret).
+Releases use [Changesets](https://github.com/changesets/changesets): run `pnpm changeset` and merge to `main`. The release workflow opens a "chore: version packages" PR; merging it starts the publish job, which waits for the owner's approval on the protected `npm` environment before publishing to npm (requires the `NPM_TOKEN` secret). If that release run fails (for example a CI job never got a runner), run the Release workflow by hand on `main` (Actions → Release → Run workflow, or `gh workflow run release.yml --ref main`): the package names and versions must match the latest merged Changesets PR on `main`. Only unpublished versions are retried, after the same CI and approval. Registry errors other than a missing version stop the retry.
 
 ## License
 

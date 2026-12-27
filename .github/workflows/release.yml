@@ -3,6 +3,9 @@ name: Release
 on:
   push:
     branches: [main]
+  # Retries the publication of the version already on main when its release run failed (for example no
+  # macOS runner): publishes only packages whose version is not on npm yet, after the same CI and approval.
+  workflow_dispatch:
 
 concurrency:
   group: release
@@ -12,6 +15,7 @@ jobs:
   # Opens or updates the "chore: version packages" PR while changesets are pending.
   # This job never publishes.
   version:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -21,6 +25,8 @@ jobs:
       isReleaseMerge: ${{ steps.release-pr.outputs.merged }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -40,6 +46,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            node --test .github/scripts/release-retry.test.mjs
+            node .github/scripts/release-retry.mjs
+            exit 0
+          fi
           count=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
             --jq '[.[] | select(.merged_at != null
                              and .head.ref == "changeset-release/main"
@@ -59,7 +70,7 @@ jobs:
     with:
       require-macos: true
 
-  # Publishes only when CI passes for the merged version PR commit, and only after
+  # Publishes only after CI passes for the version merge or validated retry, and after
   # approval on the protected `npm` environment. Any other push to main, including a
   # direct commit or a manual version bump, never reaches npm.
   publish:
