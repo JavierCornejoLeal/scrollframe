@@ -418,7 +418,7 @@ describe("<scroll-sequence> without its manifest", () => {
 describe("<scroll-sequence> captions", () => {
   const caption = (from: string) => {
     const el = document.createElement("p");
-    el.dataset.sfFrom = from;
+    el.setAttribute("sf-from", from);
     return el;
   };
   const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));

@@ -8,7 +8,7 @@ import manifest from "../public/sequence/manifest.json";
 const below = new URLSearchParams(location.search).has("below");
 
 // `?captions` adds texts tied to stretches of the scroll (captions.spec.mjs).
-const captions = new URLSearchParams(location.search).has("captions");
+const captions = new URLSearchParams(location.search).get("captions");
 
 // Read by the Playwright specs.
 window.__scrollframe = { progress: null, frame: null };
@@ -23,16 +23,17 @@ function App() {
         scrollLength="400vh"
         priority={!below}
         overlayClassName="overlay"
+        sf-effect={captions || undefined}
         onProgress={(progress, frame) => {
           window.__scrollframe = { progress, frame };
         }}
       >
         <h1>scrollframe end-to-end</h1>
-        {captions && (
+        {captions !== null && (
           <>
-            <p data-sf-to="30%">Pour</p>
-            <p data-sf-from="30%" data-sf-to="60%">Wait</p>
-            <p data-sf-from=".7">
+            <p sf-to="30%">Pour</p>
+            <p sf-from="30%" sf-to="60%">Wait</p>
+            <p sf-from=".7">
               Drink <a href="#menu">menu</a>
             </p>
           </>

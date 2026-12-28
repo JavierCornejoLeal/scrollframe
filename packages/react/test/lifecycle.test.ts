@@ -126,7 +126,7 @@ describe("ScrollSequence captions", () => {
 
   it("hides a caption out of its range, with one tracker under StrictMode, and cleans up on unmount", () => {
     const live = scrollListeners();
-    render({ children: createElement("p", { "data-sf-from": "20%", "data-sf-to": "10%" }, "Never") }, true);
+    render({ children: createElement("p", { "sf-from": "20%", "sf-to": "10%" }, "Never") }, true);
     const caption = host.querySelector("p")!;
     expect([caption.style.opacity, caption.style.pointerEvents]).toEqual(["0", "none"]);
     expect(live()).toBe(1);

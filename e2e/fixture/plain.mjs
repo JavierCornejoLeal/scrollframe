@@ -46,8 +46,8 @@ writeFileSync("public/plain.html", page("<h1>scrollframe plain HTML</h1>"));
 // The same page with texts tied to stretches of the scroll (captions.spec.mjs).
 writeFileSync(
   "public/captions.html",
-  page(`<p data-sf-to="30%">Pour</p>
-      <p data-sf-from="30%" data-sf-to="60%">Wait</p>
-      <p data-sf-from=".7">Drink <a href="#menu">menu</a></p>`),
+  page(`<p sf-to="30%">Pour</p>
+      <p sf-from="30%" sf-to="60%">Wait</p>
+      <p sf-from=".7">Drink <a href="#menu">menu</a></p>`),
 );
 console.log("Wrote public/plain.html and public/captions.html");

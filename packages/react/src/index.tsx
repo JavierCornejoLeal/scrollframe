@@ -29,6 +29,8 @@ export interface ScrollSequenceProps {
   style?: CSSProperties;
   overlayClassName?: string;
   onProgress?: (progress: number, frameIndex: number) => void;
+  /** Effect of the texts with `sf-from` / `sf-to` that do not have their own. Default "scroll". */
+  "sf-effect"?: string;
 }
 
 const fill: CSSProperties = {
@@ -64,6 +66,7 @@ export function ScrollSequence({
   style,
   overlayClassName,
   onProgress,
+  "sf-effect": effect,
 }: ScrollSequenceProps) {
   const manifest = useMemo(() => parseManifest(rawManifest), [rawManifest]);
   const containerRef = useRef<HTMLElement>(null);
@@ -91,7 +94,7 @@ export function ScrollSequence({
   const poster = useMemo(() => posterImage(manifest, baseUrl), [manifest, baseUrl]);
 
   return (
-    <section ref={containerRef} className={className} style={{
+    <section ref={containerRef} sf-effect={effect} className={className} style={{
         position: "relative",
         height: scrollLength ?? manifest.scrollLength ?? "300vh",
         ...(fullWidth ? spanPage : {}),

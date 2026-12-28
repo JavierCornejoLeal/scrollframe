@@ -20,13 +20,13 @@ describe("static stylesheet", () => {
 
   it("spans the page before any script, unless full-width is false", () => {
     expect(scrollSequenceStyles("scroll-sequence")).toContain(
-      'scroll-sequence:not([full-width="false"]){width:100vw;max-width:none;flex-shrink:0;box-sizing:border-box;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw)}',
+      'scroll-sequence:not([full-width="false"]){width:100vw;max-width:none;flex-shrink:0;box-sizing:border-box;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw);overflow-x:clip}',
     );
   });
 
   it("hides captions that start later until the script runs, only where scripts run", () => {
     expect(scrollSequenceStyles("my-story")).toContain(
-      '@media (scripting:enabled){my-story [data-sf-from]:not([data-sf-from="0"],[data-sf-from="0%"]){opacity:0}}',
+      '@media (scripting:enabled){my-story [sf-from]:not([sf-from="0"],[sf-from="0%"]){opacity:0}}',
     );
   });
 
