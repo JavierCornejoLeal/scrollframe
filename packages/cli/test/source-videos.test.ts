@@ -195,6 +195,7 @@ describe.skipIf(!hasFfmpeg)("--mobile and --tablet: generation", () => {
       pattern: "frame-{index}.webp",
       padding: 4,
       poster: "poster.webp",
+      blockOverscroll: false,
       sets: [
         { name: "mobile", dir: "mobile", maxViewportWidth: 767, maxAspectRatio: 0.6, width: 216, height: 360 },
         { name: "tablet", dir: "tablet", maxViewportWidth: 1023, maxAspectRatio: 0.8, width: 288, height: 360 },
