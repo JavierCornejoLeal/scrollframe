@@ -47,7 +47,7 @@ export default function Home() {
 
 ## How it stays fast
 
-- **The poster is the LCP.** The first frame is server-rendered as a real `<img>` with fixed `width`/`height` (no CLS) and `fetchpriority="high"`.
+- **The poster can be the LCP element.** A full-bleed poster may leave the heading as the largest contentful paint instead. The poster uses a real `<img>` with explicit dimensions. See [browser measurements](docs/web-vitals.md).
 - **Frames load late.** Nothing is fetched until the section is about one viewport away, and only the set that matches the viewport (mobile, tablet or desktop).
 - **Coarse-to-fine loading.** Every 16th frame is loaded first, then the gaps are filled in, so scrubbing works before everything is downloaded.
 - **Recovers from flaky networks.** Frames that fail are retried after 1s, 2s and 4s, and again when the browser comes back online; only missing frames are re-requested.
