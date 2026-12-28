@@ -35,3 +35,4 @@ Branch feat/text-effects from origin/main 04b5b10. Continues 032 (T3). Nothing w
 - L5: T2: 791 unit tests; full browser suite 159 passed and 10 engine-specific skips, plus 2 checks that looked a fraction too early and were moved; effects.spec.mjs then 108/108 (3 repeats, 3 engines). Demo on the built element at 127.0.0.1:4195 passed in Chromium and WebKit.
 - L6: Gzip: core 9252→11309, element 9800→11486, react 1171→1187 B; budgets 11600, 11800, 1250.
 - L7: Known: changing an inline translate/scale by hand while an effect runs is undone when the effect ends; a user's jsdom test that renders sf-effect="words" needs Range.getClientRects.
+- L9: Correction to the header and L2: 0.8.0 was published to npm at 19:05 with `data-sf-from` / `data-sf-to` and only the fade, because PR #71 was merged at 18:52:58, before #72 (18:54:31). The new names go out in 0.9.0; the changelog tells 0.8.0 users to rename. No alias: it had been out for minutes.
