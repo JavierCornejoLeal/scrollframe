@@ -14,6 +14,8 @@ and the URL, and it installs the package and writes the component.
 Options:
       --mobile <video>    Another video for phones, used whole (default: a crop of <video>)
       --tablet <video>    The same for tablets
+      --focus <x>         Point of the video's width to centre those crops on: 0%-100%, left,
+                          center or right; two values are phone,tablet (default: 50%)
   -o, --out <dir>         Output folder (default: public/sequence)
   -b, --base-url <url>    Public URL of the output folder (default: derived from --out)
   -f, --frames <n>        Frames, 2-20000, capped at the video's own (default: 15/s, at least 120)
@@ -42,6 +44,8 @@ export interface GenerateOptions {
   mobile?: string;
   /** The video for tablets, used whole. */
   tablet?: string;
+  /** Where across the video each screen's crop is centred, 0 (left edge) to 100. Absent means 50. */
+  focus?: Record<Screen, number>;
   out: string;
   baseUrl: string;
   frames: number;
@@ -79,6 +83,9 @@ export class UsageError extends Error {
 export const SCREENS_WITH_WIDTHS =
   "--mobile and --tablet cannot be used with --widths: --widths makes three uncropped sizes of one video. Leave out --widths to use one video per screen.";
 
+export const FOCUS_WITH_WIDTHS =
+  "--focus cannot be used with --widths: those sizes are not cropped, so there is nothing to move. Leave out --widths to get crops for phones and tablets.";
+
 const BREAKPOINTS = [
   { name: "mobile", maxViewportWidth: 767 },
   { name: "tablet", maxViewportWidth: 1279 },
@@ -103,6 +110,22 @@ function toInt(value: string, flag: string, min: number, max: number): number {
   return n;
 }
 
+const FOCUS_WORDS = new Map([["left", 0], ["center", 50], ["right", 100]]);
+
+/** `70%`, `70`, `left`, or a value for phones and another for tablets: `70%,60%`. */
+function parseFocus(value: string): Record<Screen, number> {
+  const points = value.split(",").map((part) => {
+    const text = part.trim();
+    return FOCUS_WORDS.get(text) ?? (/^\d+(?:\.\d+)?%?$/.test(text) ? Number(text.replace("%", "")) : NaN);
+  });
+  if (points.length > 2 || !points.every((point) => point >= 0 && point <= 100)) {
+    throw new UsageError(
+      `--focus must be a percentage of the width from 0% to 100%, or left, center or right; two values are phone,tablet. For example: --focus 70% or --focus 70%,60% (got "${value}").`,
+    );
+  }
+  return { mobile: points[0]!, tablet: points[1] ?? points[0]! };
+}
+
 /** `public/sequence` -> `/sequence`; any other folder -> `/<last segment>`. */
 export function deriveBaseUrl(out: string): string {
   const normalized = out.split(sep).join("/").replace(/^\.\//, "").replace(/\/+$/, "");
@@ -125,6 +148,7 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
     options: {
       mobile: { type: "string" },
       tablet: { type: "string" },
+      focus: { type: "string" },
       out: { type: "string", short: "o", default: "public/sequence" },
       "base-url": { type: "string", short: "b" },
       frames: { type: "string", short: "f" },
@@ -150,6 +174,8 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
   if (values.widths !== undefined && SCREENS.some((screen) => values[screen] !== undefined)) {
     throw new UsageError(SCREENS_WITH_WIDTHS);
   }
+  const focus = values.focus === undefined ? undefined : parseFocus(values.focus);
+  if (focus && values.widths !== undefined) throw new UsageError(FOCUS_WITH_WIDTHS);
 
   const widths = (values.widths ?? DEFAULT_WIDTHS).split(",").map((w) => toInt(w.trim(), "--widths", 16, 7680));
   if (widths.length !== 3) throw new UsageError("--widths needs exactly three values: mobile,tablet,desktop.");
@@ -170,6 +196,7 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
       input,
       mobile: values.mobile,
       tablet: values.tablet,
+      focus,
       out: values.out,
       baseUrl: values["base-url"] ?? deriveBaseUrl(values.out),
       frames: toInt(values.frames ?? String(DEFAULT_FRAMES), "--frames", 2, MAX_FRAMES),
@@ -293,6 +320,14 @@ export function planAdaptiveSets(width: number, height: number): PlannedSet[] {
   full("desktop", hasLarge ? DESKTOP_WIDTH : null, DESKTOP_WIDTH, FULL_QUALITY);
   if (hasLarge) full("large", null, LARGE_WIDTH, FULL_QUALITY);
   return sets;
+}
+
+/**
+ * Where a crop of `kept` px starts in a frame of `width` px: centred on `focus` (0-100, a percentage
+ * of the width), and moved just enough to stay inside the frame.
+ */
+export function cropLeft(width: number, kept: number, focus: number): number {
+  return Math.min(width - kept, Math.max(0, Math.floor((width * focus) / 100 - kept / 2)));
 }
 
 /** A whole frame inside the largest size the crop can have: never upscaled, even sides. */

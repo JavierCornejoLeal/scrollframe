@@ -14,6 +14,17 @@ One video is enough: phones and tablets get a crop of its centre.
 npx @scrollframe/cli hero.mp4
 ```
 
+If what matters is not in the centre, `--focus` says where it is across the video, from `0%` (left edge) to `100%` (right edge), or `left`, `center` or `right`. Two values are for phones and tablets:
+
+```bash
+npx @scrollframe/cli hero.mp4 --focus 70%
+npx @scrollframe/cli hero.mp4 --focus 70%,60%
+```
+
+- To find the percentage, pause the video and look at how far across the frame the subject is: halfway is `50%`, three quarters of the way to the right is `75%`.
+- The crops, their light sets and their posters are centred on that point, moved just enough to stay inside the video. Their size does not change, and one position serves the whole video.
+- Desktop frames and videos given with `--mobile` or `--tablet` are used whole and ignore it. It cannot be combined with `--widths`, whose sizes are not cropped.
+
 If you also have the scene filmed or edited for other screens, give each its own video. Both flags are optional:
 
 ```bash

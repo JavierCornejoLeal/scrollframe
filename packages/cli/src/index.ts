@@ -12,6 +12,7 @@ export {
   UsageError,
   availableFrames,
   buildManifest,
+  cropLeft,
   deriveBaseUrl,
   parseCliArgs,
   parseCommandLine,

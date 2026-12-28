@@ -166,6 +166,8 @@ scrollframe <video> [options]
 
       --mobile <video>    Another video for phones, used whole (default: a crop of <video>)
       --tablet <video>    The same for tablets
+      --focus <x>         Point of the video's width to centre those crops on: 0%-100%, left,
+                          center or right; two values are phone,tablet (default: 50%)
   -o, --out <dir>         Output folder (default: public/sequence)
   -b, --base-url <url>    Public URL of the output folder (default: derived from --out)
   -f, --frames <n>        Frames, 2-20000, capped at the video's own (default: 15/s, at least 120)
@@ -185,7 +187,7 @@ scrollframe <video> [options]
 By default the CLI follows the video:
 
 - **Frames:** 15 per second (at least 120, never more than the video has), over 40vh of scroll per second (at least 300vh). Two minutes are 1800 frames: the page downloads a coarse pass and then only what is near the scroll, and keeps about two dozen of them decoded.
-- **Sizes:** full frames at 1920 and 2560 px, and for portrait screens a 3:5 crop (phones) and a 4:5 crop (tablets) of the centre, the part `object-fit: cover` would show anyway. The page picks by the shape and pixel density of the screen.
+- **Sizes:** full frames at 1920 and 2560 px, and for portrait screens a 3:5 crop (phones) and a 4:5 crop (tablets) of the centre, the part `object-fit: cover` would show anyway, or of the point given with `--focus`. The page picks by the shape and pixel density of the screen.
 - **Light sets:** each size also gets a lighter copy at 0.6 of its width and height (same crop and quality; none under 320 px wide), in `mobile-light/`, `tablet-light/` and so on, listed under `lightSets` in `manifest.json` with the `base` set it replaces. The player uses one instead of its base only when the browser reports a slow connection through the Network Information API (Chrome and Android); on fast connections and in Safari or Firefox nothing changes. They add to the deploy, not to what a visitor on a fast connection downloads. `--no-light-sets` leaves them out; `--widths` never makes them.
 - With `--widths` you get three uncropped sizes picked by viewport width instead: mobile ≤ 767px, tablet ≤ 1279px, desktop above.
 
@@ -198,6 +200,17 @@ One video is enough: phones and tablets get a crop of its centre.
 ```bash
 npx @scrollframe/cli hero.mp4
 ```
+
+If what matters is not in the centre, `--focus` says where it is across the video, from `0%` (left edge) to `100%` (right edge), or `left`, `center` or `right`. Two values are for phones and tablets:
+
+```bash
+npx @scrollframe/cli hero.mp4 --focus 70%
+npx @scrollframe/cli hero.mp4 --focus 70%,60%
+```
+
+- To find the percentage, pause the video and look at how far across the frame the subject is: halfway is `50%`, three quarters of the way to the right is `75%`.
+- The crops, their light sets and their posters are centred on that point, moved just enough to stay inside the video. Their size does not change, and one position serves the whole video.
+- Desktop frames and videos given with `--mobile` or `--tablet` are used whole and ignore it. It cannot be combined with `--widths`, whose sizes are not cropped.
 
 If you also have the scene filmed or edited for other screens, give each its own video. Both flags are optional:
 

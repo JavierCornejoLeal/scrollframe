@@ -23,6 +23,11 @@ export function retryCommand(
     const video = options[screen];
     if (video !== undefined) args.push(`--${screen}`, file(video));
   }
+  if (options.focus) {
+    const { mobile, tablet } = options.focus;
+    // Without the optional "%", which cmd could read as a variable.
+    args.push("--focus", mobile === tablet ? String(mobile) : `${mobile},${tablet}`);
+  }
   const widths = options.widths.join(",");
   const { auto } = options;
   if (auto) {
