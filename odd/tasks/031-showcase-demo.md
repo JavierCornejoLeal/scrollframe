@@ -14,6 +14,8 @@ Local work on published 0.6.0 behavior; variant C stays in scratch. Clips are st
 - [x] T4 S4–S5 Three slow, sharp clips: house, beer, earbuds · parent, scratch
 - [x] T5 S5 One page per example with explaining texts, plus an index · parent
 - [x] T6 S6 Keep it separate from the playground and link both · parent
+- [x] T7 S5 Replace the earbuds with an unbranded turning object · parent, scratch
+- [x] T8 S6 Standalone site ready to publish (sources, checks, credits, light media) · parent
 ## Log
 - L1: si, dilo hagamos videos mas exigentes con unas zapatillas pero no en fondo negro con algun fondo, o algo tipo de un bosque de cerca con lluvia que se note mas para ver bien todos los frames y asi poder deciridir, y continuamos con la demo venga
 - L2: 030 L9 closed C as not shipped after the phone; the user reopens the A/C judgment with harder footage.
@@ -27,3 +29,7 @@ Local work on published 0.6.0 behavior; variant C stays in scratch. Clips are st
 - L10: Pages: index, house, beer, earbuds, each with its own style and texts tied to what is on screen; footer with the CLI command, a link to the live playground for frameworks and the Pexels source. Published element 0.6.0, no engine changes. House clip colour-corrected and cropped (its raw grade was dull and violet) and cut from 23.7 to 14.1 MB (180 frames, quality 72). Desktop sets: house 14.1 MB, beer 6.9 MB (175 frames), earbuds 2.7 MB (290 frames).
 - L11: Checked at 5 scroll points per page on Chromium 1440 and 390, Firefox 1440, WebKit 390: at most one text visible and fully inside the screen, no overflow, no failed requests; reduced motion shows every text; index images and links. Stills viewed at full size are sharp. Not checked on a real phone or over a real network.
 - L12: Open before publishing: the earbuds are recognisably an Apple design; on portrait phones the beer glass is cropped so its shape is lost; hosting and repository undecided. Local, untracked: .worktrees/vitals-027/examples-demo/.
+- L13: "Vale me han gustado metele caña" — answers the offer "busco un reemplazo para los auriculares y los preparo para publicar en una web propia, separada del playground".
+- L14: Earbuds replaced by burger 8879542 (portrait clip, one full turn, no brand); text beside it on desktop, above it on phones. Canon camera, Polaroid-style camera and a 1080p ring rejected.
+- L15: New local repository ~/Desktop/Proyectos/scrollframe-examples (branch main, one commit, no remote): scripts/media.sh rebuilds frames from the Pexels URLs, scripts/build.mjs writes the pages, test/pages.mjs checks 5 scroll points per page in Chromium (desktop and phone), Firefox and WebKit plus reduced motion; all passed after a clean npm ci. public/ (176 MB, all sizes) is generated and ignored. npm 12 blocks ffmpeg-static's installer, so package.json allows only that one.
+- L16: Not published. Pending: owner's go-ahead for a public GitHub repository and a Vercel project. A 17-minute test run was the Mac sleeping (pmset log), not the pages.
