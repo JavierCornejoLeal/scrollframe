@@ -144,6 +144,8 @@ It is careful with your project:
 ```
 scrollframe <video> [options]
 
+      --mobile <video>    Another video for phones, used whole (default: a crop of <video>)
+      --tablet <video>    The same for tablets
   -o, --out <dir>         Output folder (default: public/sequence)
   -b, --base-url <url>    Public URL of the output folder (default: derived from --out)
   -f, --frames <n>        Frames, 2-20000, capped at the video's own (default: 15/s, at least 120)
@@ -168,6 +170,25 @@ By default the CLI follows the video:
 - With `--widths` you get three uncropped sizes picked by viewport width instead: mobile ≤ 767px, tablet ≤ 1279px, desktop above.
 
 Frames are never upscaled beyond the source video. Expect about 4.5 MB per second of video in the deploy (two minutes of 4K: about 530 MB); a visitor downloads a fraction of it.
+
+### One video or one per screen
+
+One video is enough: phones and tablets get a crop of its centre.
+
+```bash
+npx @scrollframe/cli hero.mp4
+```
+
+If you also have the scene filmed or edited for other screens, give each its own video. Both flags are optional:
+
+```bash
+npx @scrollframe/cli hero.mp4 --mobile hero-mobile.mp4 --tablet hero-tablet.mp4
+```
+
+- The first video is for desktop, and for any screen without a video of its own. The others are used whole, never cropped or upscaled.
+- Portrait videos suit best: 9:16 for phones, 3:4 for tablets. The CLI warns when one is too wide for its screen.
+- Every screen gets the same number of frames, spread over the whole of its video, so keep the same scenes and a similar length: the CLI says so when lengths differ by more than 10%. If one video has fewer frames than planned, all of them use that number and the CLI says which video set it. Only a `--frames` higher than a video has is an error.
+- They cannot be combined with `--widths`, which makes three uncropped sizes of one video.
 
 ### ffmpeg
 

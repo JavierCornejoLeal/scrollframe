@@ -1,6 +1,6 @@
 import { frameUrl, posterUrl, type SequenceManifest } from "@scrollframe/core";
 import type { Framework } from "./detect.js";
-import { DEFAULT_FRAMES, DEFAULT_QUALITY, DEFAULT_WIDTHS, type GenerateOptions, type ScaffoldFlags } from "./options.js";
+import { DEFAULT_FRAMES, DEFAULT_QUALITY, DEFAULT_WIDTHS, SCREENS, type GenerateOptions, type ScaffoldFlags } from "./options.js";
 
 /** One argument that reads the same in sh, zsh, cmd and PowerShell, or null when none would. */
 function quote(value: string): string | null {
@@ -17,7 +17,12 @@ export function retryCommand(
   flags: ScaffoldFlags,
   setUp: { framework: Framework; url: string } | null,
 ): string | null {
-  const args = [options.input.startsWith("-") ? `./${options.input}` : options.input, "--force"];
+  const file = (path: string) => (path.startsWith("-") ? `./${path}` : path);
+  const args = [file(options.input), "--force"];
+  for (const screen of SCREENS) {
+    const video = options[screen];
+    if (video !== undefined) args.push(`--${screen}`, file(video));
+  }
   const widths = options.widths.join(",");
   const { auto } = options;
   if (auto) {
