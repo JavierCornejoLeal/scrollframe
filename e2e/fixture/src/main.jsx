@@ -7,6 +7,9 @@ import manifest from "../public/sequence/manifest.json";
 // `?below` places the sequence under a tall intro, to test that frames load late.
 const below = new URLSearchParams(location.search).has("below");
 
+// `?captions` adds texts tied to stretches of the scroll (captions.spec.mjs).
+const captions = new URLSearchParams(location.search).has("captions");
+
 // Read by the Playwright specs.
 window.__scrollframe = { progress: null, frame: null };
 
@@ -25,6 +28,15 @@ function App() {
         }}
       >
         <h1>scrollframe end-to-end</h1>
+        {captions && (
+          <>
+            <p data-sf-to="30%">Pour</p>
+            <p data-sf-from="30%" data-sf-to="60%">Wait</p>
+            <p data-sf-from=".7">
+              Drink <a href="#menu">menu</a>
+            </p>
+          </>
+        )}
       </ScrollSequence>
       <footer className="note">The end</footer>
     </main>

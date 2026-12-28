@@ -17,9 +17,7 @@ for (const file of ["index.global.js", "scroll-sequence.css"]) {
 const alt = "Synthetic test pattern with a running frame counter";
 const manifest = parseManifest(JSON.parse(readFileSync("public/sequence/manifest.json", "utf8")));
 
-writeFileSync(
-  "public/plain.html",
-  `<!doctype html>
+const page = (overlay) => `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -39,10 +37,17 @@ writeFileSync(
     </style>
   </head>
   <body>
-    <scroll-sequence src="/sequence/manifest.json" alt="${alt}" scroll-length="400vh">${renderStageMarkup(manifest, { alt })}<h1>scrollframe plain HTML</h1></scroll-sequence>
+    <scroll-sequence src="/sequence/manifest.json" alt="${alt}" scroll-length="400vh">${renderStageMarkup(manifest, { alt })}${overlay}</scroll-sequence>
     <footer class="note">The end</footer>
   </body>
 </html>
-`,
+`;
+writeFileSync("public/plain.html", page("<h1>scrollframe plain HTML</h1>"));
+// The same page with texts tied to stretches of the scroll (captions.spec.mjs).
+writeFileSync(
+  "public/captions.html",
+  page(`<p data-sf-to="30%">Pour</p>
+      <p data-sf-from="30%" data-sf-to="60%">Wait</p>
+      <p data-sf-from=".7">Drink <a href="#menu">menu</a></p>`),
 );
-console.log("Wrote public/plain.html");
+console.log("Wrote public/plain.html and public/captions.html");

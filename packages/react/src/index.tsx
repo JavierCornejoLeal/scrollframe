@@ -1,4 +1,11 @@
-import { ScrollSequence as Engine, parseManifest, posterImage, type SequenceManifest } from "@scrollframe/core";
+import {
+  ScrollSequence as Engine,
+  captionStyles,
+  parseManifest,
+  posterImage,
+  trackCaptions,
+  type SequenceManifest,
+} from "@scrollframe/core";
 import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 
 export { PROGRESS_CSS_VAR, type SequenceManifest } from "@scrollframe/core";
@@ -42,6 +49,9 @@ const spanPage: CSSProperties = {
   marginRight: "calc(50% - 50vw)",
 };
 
+/** Only the overlay below: the rule applies to the whole page. */
+const captionCss = { __html: captionStyles("picture+canvas+div ") };
+
 export function ScrollSequence({
   manifest: rawManifest,
   alt,
@@ -76,6 +86,8 @@ export function ScrollSequence({
     return () => engine.destroy();
   }, [manifest, baseUrl, fullWidth]);
 
+  useEffect(() => trackCaptions(containerRef.current!), []);
+
   const poster = useMemo(() => posterImage(manifest, baseUrl), [manifest, baseUrl]);
 
   return (
@@ -85,6 +97,8 @@ export function ScrollSequence({
         ...(fullWidth ? spanPage : {}),
         ...style,
       }}>
+      {/* biome-ignore lint/security/noDangerouslySetInnerHtml: a constant; React 18 would escape its quotes in the server HTML. */}
+      <style dangerouslySetInnerHTML={captionCss} />
       <div style={{ position: "sticky", top: 0, height: "100svh", overflow: "hidden" }}>
         <picture>
           {poster.sources.map((source) => (

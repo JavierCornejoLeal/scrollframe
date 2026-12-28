@@ -414,3 +414,66 @@ describe("<scroll-sequence> without its manifest", () => {
     delete (document.documentElement as { clientWidth?: number }).clientWidth;
   });
 });
+
+describe("<scroll-sequence> captions", () => {
+  const caption = (from: string) => {
+    const el = document.createElement("p");
+    el.dataset.sfFrom = from;
+    return el;
+  };
+  const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+  it("shows and hides captions, and gives their styles back when it leaves the page", () => {
+    const now = caption("0%");
+    const later = caption("40%");
+    const el = create({ alt: "x" }, [now, later]);
+    el.manifest = manifest;
+    // 3 viewports tall, not scrolled.
+    el.getBoundingClientRect = () => ({ top: 0, height: 3 * window.innerHeight }) as DOMRect;
+    document.body.append(el);
+    expect([now.style.opacity, later.style.opacity, later.style.pointerEvents]).toEqual(["1", "0", "none"]);
+    el.remove();
+    expect([now.style.opacity, later.style.opacity, later.style.pointerEvents]).toEqual(["", "", ""]);
+  });
+
+  it("works when the manifest does not load and under reduced motion", async () => {
+    vi.stubGlobal("fetch", (async () => jsonResponse({}, 404)) as Fetch);
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const later = caption("40%");
+    const el = create({ src: "/missing.json" }, [later]);
+    let top = 0;
+    el.getBoundingClientRect = () => ({ top, height: 3 * window.innerHeight }) as DOMRect;
+    const failed = new Promise((resolve) => el.addEventListener("sf-error", resolve));
+    document.body.append(el);
+    await failed;
+    expect(later.style.opacity).toBe("0");
+    top = -window.innerHeight;
+    window.dispatchEvent(new Event("scroll"));
+    await nextFrame();
+    expect(later.style.opacity).toBe("1");
+  });
+
+  it("keeps a single tracker when connected twice, and none once disconnected", () => {
+    const added = vi.spyOn(window, "addEventListener");
+    const removed = vi.spyOn(window, "removeEventListener");
+    const el = create({ alt: "x" }, [caption("40%")]);
+    document.body.append(el);
+    el.connectedCallback();
+    const scrolls = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(([type]) => type === "scroll").length;
+    expect(scrolls(added) - scrolls(removed)).toBe(1);
+    el.remove();
+    expect(scrolls(added) - scrolls(removed)).toBe(0);
+    vi.restoreAllMocks();
+  });
+
+  it("leaves a sequence without captions alone: no layout read, no inline style", async () => {
+    const heading = document.createElement("h1");
+    const el = create({ alt: "x" }, [heading]);
+    const read = vi.spyOn(el, "getBoundingClientRect");
+    document.body.append(el);
+    window.dispatchEvent(new Event("scroll"));
+    await nextFrame();
+    expect(read).not.toHaveBeenCalled();
+    expect([el.hasAttribute("style"), heading.hasAttribute("style")]).toEqual([false, false]);
+  });
+});

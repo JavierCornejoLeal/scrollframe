@@ -24,6 +24,12 @@ describe("static stylesheet", () => {
     );
   });
 
+  it("hides captions that start later until the script runs, only where scripts run", () => {
+    expect(scrollSequenceStyles("my-story")).toContain(
+      '@media (scripting:enabled){my-story [data-sf-from]:not([data-sf-from="0"],[data-sf-from="0%"]){opacity:0}}',
+    );
+  });
+
   it("scopes the rules to a custom tag name", () => {
     expect(scrollSequenceStyles("my-story")).toMatch(/^my-story\{/);
     expect(scrollSequenceStyles("my-story")).not.toContain("scroll-sequence");

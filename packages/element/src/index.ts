@@ -1,9 +1,11 @@
 import {
   STAGE_STYLE,
   ScrollSequence as Engine,
+  captionStyles,
   parseManifest,
   spanPage,
   renderPosterMarkup,
+  trackCaptions,
   type SequenceManifest,
 } from "@scrollframe/core";
 
@@ -41,7 +43,8 @@ export function scrollSequenceStyles(tag: string = DEFAULT_TAG_NAME): string {
     `${tag}{display:grid;position:relative;height:var(--sf-scroll-length,300vh)}` +
     `${tag}:not([full-width="false"]){width:100vw;max-width:none;flex-shrink:0;box-sizing:border-box;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw)}` +
     `${tag}>*{grid-area:1/1;align-self:start;position:sticky;top:0}` +
-    `${tag}>[data-sf-stage]>canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}`
+    `${tag}>[data-sf-stage]>canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}` +
+    captionStyles(`${tag} `)
   );
 }
 
@@ -76,6 +79,8 @@ export class ScrollSequenceElement extends Base {
   #connected = false;
   /** Spans the page when there is no engine to do it (the manifest failed). */
   #unspan: (() => void) | null = null;
+  /** Runs while connected, whatever happens to the manifest or the engine. */
+  #untrack: (() => void) | null = null;
 
   constructor() {
     super();
@@ -102,11 +107,15 @@ export class ScrollSequenceElement extends Base {
     this.#connected = true;
     const root = this.getRootNode();
     ensureStyles(root instanceof ShadowRoot ? root : document, this.localName);
+    this.#untrack?.();
+    this.#untrack = trackCaptions(this);
     this.#load();
   }
 
   disconnectedCallback(): void {
     this.#connected = false;
+    this.#untrack?.();
+    this.#untrack = null;
     this.#teardown();
   }
 
