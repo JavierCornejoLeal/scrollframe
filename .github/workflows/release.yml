@@ -113,7 +113,13 @@ jobs:
         env:
           PUBLISHED_PACKAGES: ${{ steps.publish.outputs.publishedPackages }}
         run: |
-          jq -r '.[] | "refs/tags/\(.name)@\(.version)"' <<< "$PUBLISHED_PACKAGES" | xargs git push origin || {
+          mapfile -t tags < <(jq -r '.[] | "refs/tags/\(.name)@\(.version)"' <<< "$PUBLISHED_PACKAGES")
+          # Re-running this job later would publish nothing and skip this step, so a network failure is retried here.
+          for wait in 5 20 0; do
+            if git push origin "${tags[@]}"; then exit 0; fi
+            sleep "$wait"
+          done
+          {
             echo "::error title=npm tags not pushed::The packages in this run are already on npm; only their git tags are missing. Create and push them by hand on this commit, then run release-notes.mjs (docs/releases/README.md)."
             exit 1
           }
