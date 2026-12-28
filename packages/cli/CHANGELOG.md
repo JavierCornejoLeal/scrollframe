@@ -1,5 +1,17 @@
 # @scrollframe/cli
 
+## 0.8.0
+
+### Minor Changes
+
+- 3885faa: Block the page bounce from the manifest. The CLI now always writes `"blockOverscroll": false` in `manifest.json`; change it to `true` and the page no longer bounces past its top or bottom on a fast scroll, which made the scene seem to jump. While a sequence is on the page, the engine sets `overscroll-behavior-y: none` on `<html>`, also with reduced motion or Save-Data, and gives back the inline value the page had when the last one stops. It is off by default because it affects the whole page and disables pull-to-refresh in some mobile browsers. Generating again with `--force` keeps a `true` you had set. Manifests without the field behave as before, and older cores ignore it.
+- 690f26e: One video or one per screen: `scrollframe hero.mp4 --mobile hero-mobile.mp4 --tablet hero-tablet.mp4`. Both flags are optional. A screen with its own video uses it whole instead of a crop of the main one, and all of them share the number of frames, spread over each whole video. The CLI says when the lengths differ by more than 10% or a video is too wide for its screen. If a video has fewer frames than planned, all of them use that number; only an explicit `--frames` higher than a video has is an error, before anything is replaced. With a single video nothing changes. The flags cannot be combined with `--widths`.
+
+### Patch Changes
+
+- Updated dependencies [3885faa]
+  - @scrollframe/core@0.8.0
+
 ## 0.7.0
 
 ### Patch Changes
