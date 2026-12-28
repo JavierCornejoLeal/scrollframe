@@ -19,6 +19,8 @@ Risk: item 6/3 watch: new public attributes; element, react and core bundles all
 - [x] T1 S1–S3 core `trackCaptions(container): () => void` in packages/core/src/captions.ts, exported with the CSS constant; wired in element and react; unit tests · worker
 - [x] T2 S1–S3 Browser tests (React and plain pages, 3 engines), README, changeset (minor core, element, react), size budgets · parent
 
+- [ ] T3 L8 Rethink how texts enter and leave before merging: they should arrive naturally with the scroll, and there may be a choice of text effects · on hold, owner's decision
+
 ## Log
 - L1: "Bueno venga, y seguimos con lo siguinete"; then chose "Textos por tramos del scroll (recomendado)".
 - L2: Motivation: building three example pages needed hand-written opacity calc() per caption, a separate layout for reduced motion and a script to detect it (031, playground handoff).
@@ -27,3 +29,4 @@ Risk: item 6/3 watch: new public attributes; element, react and core bundles all
 - L5: T2: captions.spec.mjs on the React and plain pages. Full browser suite on the final build: 116 passed, 10 skipped (engine-specific), including the performance gate. captions.ts 100% covered; typecheck and lint clean of errors. Gzip: core 9078, react 1171, element 9632 B; budgets react 1150→1250, element 9000→9800.
 - L6: Tried on the beer example with attributes only: right text at 5/60/95% and after reloading halfway, in the three engines.
 - L7: Known: React always renders the small <style>, now the section's first child; a CSP that forbids inline styles would let later texts flash until hydration.
+- L8: "Lo del texto habria que darle una vuelta, porque la idea que aparezca de forma natural al hacer scroll directamente, aunque bueno no esta mal tipo de ir dando mas opciones de tipo de texto efectos y demas pero bueno demomento lo dejamos y lo dejamos en pendiente de revisar basicamente". PR #67 (all 15 checks green) moved to draft: do not merge or publish 0.7.0 from it. The attribute names are not final until then. Today texts only fade in place.
