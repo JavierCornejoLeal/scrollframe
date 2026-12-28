@@ -106,7 +106,7 @@ describe("buildManifest", () => {
     const manifest = buildManifest({ baseUrl: "/s" }, 10, sets, [
       { name: "desktop-light", dir: "desktop-light", width: 768, height: 432, base: "desktop" },
     ]);
-    expect(Object.keys(manifest)).toEqual(["version", "frameCount", "baseUrl", "pattern", "padding", "poster", "sets", "lightSets"]);
+    expect(Object.keys(manifest)).toEqual(["version", "frameCount", "baseUrl", "pattern", "padding", "poster", "blockOverscroll", "sets", "lightSets"]);
     expect(manifest.lightSets).toEqual([{ name: "desktop-light", dir: "desktop-light", width: 768, height: 432, base: "desktop" }]);
   });
 

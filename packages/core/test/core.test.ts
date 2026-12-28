@@ -40,6 +40,18 @@ describe("parseManifest", () => {
   ])("rejects invalid manifests with a clear message", (input, message) => {
     expect(() => parseManifest(input)).toThrowError(new ManifestError(message));
   });
+
+  it("keeps blockOverscroll as written, and adds none to an older manifest", () => {
+    expect(parseManifest({ ...raw, blockOverscroll: true }).blockOverscroll).toBe(true);
+    expect(parseManifest({ ...raw, blockOverscroll: false }).blockOverscroll).toBe(false);
+    expect(parseManifest(raw)).not.toHaveProperty("blockOverscroll");
+  });
+
+  it.each([["true"], [1], [null], [{}]])("refuses blockOverscroll %j", (blockOverscroll) => {
+    expect(() => parseManifest({ ...raw, blockOverscroll })).toThrowError(
+      new ManifestError("`blockOverscroll` must be a boolean."),
+    );
+  });
 });
 
 describe("selectFrameSet", () => {

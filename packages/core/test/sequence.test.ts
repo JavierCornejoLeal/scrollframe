@@ -1105,6 +1105,72 @@ describe("full width", () => {
   });
 });
 
+describe("blockOverscroll", () => {
+  const blocking = parseManifest({ ...manifest, blockOverscroll: true });
+  const root = document.documentElement;
+  const inline = () => root.style.getPropertyValue("overscroll-behavior-y");
+  afterEach(() => root.removeAttribute("style"));
+
+  it("blocks the page's bounce only while a started sequence is alive", () => {
+    const { engine } = create({ manifest: blocking });
+    expect(root.hasAttribute("style")).toBe(false);
+    engine.start();
+    expect(inline()).toBe("none");
+    engine.destroy();
+    expect(inline()).toBe("");
+  });
+
+  it.each([
+    ["prefers-reduced-motion", () => (reducedMotion = true)],
+    ["Save-Data", () => vi.stubGlobal("navigator", { connection: { saveData: true } })],
+  ])("also with only the poster under %s, however many times it is started", (_name, enable) => {
+    enable();
+    const { engine } = create({ manifest: blocking });
+    engine.start().start();
+    expect(FakeObserver.instances).toHaveLength(0);
+    expect(inline()).toBe("none");
+    engine.destroy();
+    expect(inline()).toBe("");
+  });
+
+  it("gives back the inline value the page had, with its priority", () => {
+    root.style.setProperty("overscroll-behavior-y", "contain", "important");
+    const { engine } = create({ manifest: blocking });
+    engine.start();
+    expect(inline()).toBe("none");
+    engine.destroy();
+    expect(inline()).toBe("contain");
+    expect(root.style.getPropertyPriority("overscroll-behavior-y")).toBe("important");
+  });
+
+  it("with several sequences the last one to stop restores it, and stopping one twice counts once", () => {
+    root.style.setProperty("overscroll-behavior-y", "contain");
+    const first = create({ manifest: blocking }).engine.start();
+    const second = create({ manifest: blocking }).engine.start();
+    first.destroy();
+    first.destroy();
+    expect(inline()).toBe("none");
+    second.destroy();
+    expect(inline()).toBe("contain");
+  });
+
+  it.each([
+    ["without the field", manifest],
+    ["with false", parseManifest({ ...manifest, blockOverscroll: false })],
+  ])("never touches <html> %s", async (_name, given) => {
+    const setProperty = vi.spyOn(root.style, "setProperty");
+    onTestFinished(() => setProperty.mockRestore());
+    const { engine } = create({ manifest: given });
+    engine.start();
+    FakeObserver.instances[0]!.intersect();
+    await tick();
+    expect(FakeImage.requests).toHaveLength(6); // it plays as before
+    engine.destroy();
+    expect(setProperty).not.toHaveBeenCalled();
+    expect(root.hasAttribute("style")).toBe(false);
+  });
+});
+
 describe("off-thread decoding in Chromium", () => {
   const fetched: string[] = [];
   const bitmaps: { url: string; closed: boolean }[] = [];

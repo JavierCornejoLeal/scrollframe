@@ -14,6 +14,10 @@ The engine measures how long each download takes. When the scroll passes more fr
 
 This changes when images load, not their resolution or compression.
 
+## Block the page bounce
+
+`"blockOverscroll": true` in the manifest sets `overscroll-behavior-y: none` on `<html>` while a started sequence is alive, and `destroy()` gives the page its value back. The CLI writes it as `false`; a manifest without it behaves the same.
+
 ## Light sets on slow connections
 
 A manifest can list `lightSets`: smaller variants of some of its `sets`, used instead of them on a slow connection.

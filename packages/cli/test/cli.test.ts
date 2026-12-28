@@ -122,6 +122,30 @@ describe.skipIf(!hasFfmpeg)("generateSequence (end to end)", () => {
     expect(readdirSync(join(out, "mobile"))).toHaveLength(5);
   }, 60_000);
 
+  it("writes blockOverscroll: false, and --force keeps a true the user had set", async () => {
+    const out = join(scratch, "overscroll");
+    const file = join(out, "manifest.json");
+    const generate = async (...extra: string[]) => {
+      const { manifest } = await generateSequence(options([video, "-o", out, "-f", "4", "-w", "40,80,160", ...extra]));
+      const written = JSON.parse(readFileSync(file, "utf8"));
+      expect(manifest).toEqual(written);
+      return written;
+    };
+    const manifest = await generate();
+    expect(manifest.blockOverscroll).toBe(false);
+
+    writeFileSync(file, JSON.stringify({ ...manifest, blockOverscroll: true }));
+    expect((await generate("--force")).blockOverscroll).toBe(true);
+    // Again: what was kept is kept the next time too.
+    expect((await generate("--force")).blockOverscroll).toBe(true);
+
+    const { blockOverscroll: _older, ...older } = manifest;
+    for (const previous of [JSON.stringify(older), "not json", "null", JSON.stringify({ ...manifest, blockOverscroll: "true" })]) {
+      writeFileSync(file, previous);
+      expect((await generate("--force")).blockOverscroll).toBe(false);
+    }
+  }, 60_000);
+
   it("a signal after extraction keeps the previous sequence and is re-raised once", async () => {
     const out = join(scratch, "interrupted", "sequence");
     spawnSync(ffmpeg, ["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30:duration=2", video]);
