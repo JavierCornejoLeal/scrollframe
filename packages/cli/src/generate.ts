@@ -1,12 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { parseManifest, type FrameSet } from "@scrollframe/core";
 import sharp from "sharp";
 import {
+  SCREENS,
+  SCREENS_WITH_WIDTHS,
   UsageError,
   availableFrames,
   buildManifest,
@@ -19,6 +21,9 @@ import {
   type GenerateOptions,
   type GeneratedManifest,
   type LightFrameSet,
+  type PlannedSet,
+  type Screen,
+  type Size,
 } from "./options.js";
 
 export interface GenerateResult {
@@ -29,13 +34,20 @@ export interface GenerateResult {
 
 type Log = (message: string) => void;
 
-function run(bin: string, args: string[]): Promise<{ code: number; stderr: string }> {
+function run(
+  bin: string,
+  args: string[],
+  started: (child: ChildProcess) => void = () => {},
+): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
+    started(child);
+    let stdout = "";
     let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
     child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
     child.on("error", reject);
-    child.on("close", (code) => resolve({ code: code ?? 1, stderr }));
+    child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
   });
 }
 
@@ -166,6 +178,17 @@ export async function swapIntoPlace(
   await rm(backup, { recursive: true, force: true });
 }
 
+/** What each folder is encoded from: a light set is cut like its base, then made smaller. */
+interface Encoding extends Size {
+  name: string;
+  dir: string;
+  quality: number;
+  crop: FrameSet | null;
+  /** The video it is made from, and its real path. */
+  file: string;
+  path: string;
+}
+
 interface RawFrame {
   data: Buffer;
   width: number;
@@ -248,8 +271,152 @@ async function* readPpm(stream: AsyncIterable<Buffer>): AsyncGenerator<RawFrame>
   }
 }
 
+/** A screen's own video. The same file given for two screens is one source, extracted once. */
+interface Source {
+  file: string;
+  /** Where the file really is: tells whether two paths are the same video. */
+  path: string;
+  screens: Screen[];
+}
+
+/** What ffmpeg decodes from a video, as players show it (rotation applied). */
+interface Decoded extends Size {
+  frames: number;
+  /** Seconds from the first frame to the end of the last one. */
+  duration: number;
+}
+
+/**
+ * Decodes the whole video to count its frames. The metadata only has a rounded duration and rate, and
+ * sampling with them can come out a frame short, which sets sharing a frame count cannot afford.
+ * null when ffmpeg cannot read it.
+ */
+async function decode(
+  ffmpeg: string,
+  file: string,
+  started: (child: ChildProcess) => void,
+  output: string[] = [],
+): Promise<Decoded | null> {
+  // framecrc prints one line per frame with its timestamp, in the time base of the video.
+  const { code, stdout } = await run(
+    ffmpeg,
+    ["-hide_banner", "-loglevel", "error", "-i", file, "-an", "-sn", "-dn", ...output, "-enc_time_base", "-1", "-f", "framecrc", "pipe:1"],
+    started,
+  );
+  const base = /^#tb 0: (\d+)\/(\d+)/m.exec(stdout);
+  const size = /^#dimensions 0: (\d+)x(\d+)/m.exec(stdout);
+  const times = Array.from(stdout.matchAll(/^0,\s*-?\d+,\s*(-?\d+),/gm), (match) => Number(match[1]));
+  if (code !== 0 || !base || !size || times.length === 0) return null;
+  const frames = times.length;
+  const span = ((times[frames - 1]! - times[0]!) * Number(base[1])) / Number(base[2]);
+  // The last frame lasts as long as the average one.
+  return { width: Number(size[1]), height: Number(size[2]), frames, duration: frames > 1 ? (span * frames) / (frames - 1) : 0 };
+}
+
+/** Exactly `count` frames spread over the video. ffmpeg may end one early: tpad then repeats the last. */
+const exactly = (count: number, duration: number) => `fps=${samplingFps(count, duration)},tpad=stop=${count}:stop_mode=clone`;
+
+/** How many frames to take from the main video, and the ffmpeg filter that takes them. */
+interface Sampling {
+  frames: number;
+  filter: string;
+}
+
+const flagsOf = (source: Source) => source.screens.map((screen) => `--${screen}`).join(" and ");
+
+/**
+ * Checks the screens' own videos before anything is written: readable, and with frames enough for
+ * the main video's count. When nobody asked for that count (`auto`), it is lowered to what they have.
+ * Logs what the person may want to know. Resolves with each one decoded and the main video's sampling.
+ */
+async function readSources(
+  sources: Source[],
+  main: Sampling & { file: string; path: string; duration: number; auto: boolean },
+  ffmpeg: string,
+  log: Log,
+): Promise<{ read: Map<Source, Decoded>; sampling: Sampling }> {
+  const read = new Map<Source, Decoded>();
+  let sampling: Sampling = { frames: main.frames, filter: main.filter };
+  if (sources.length === 0) return { read, sampling };
+  let child: ChildProcess | null = null;
+  const interruption = watchInterrupts(() => child);
+  const decodeFile = async (file: string, output?: string[]) => {
+    const started = (process: ChildProcess) => {
+      child = process;
+      if (interruption.signal) process.kill();
+    };
+    const decoded = await decode(ffmpeg, file, started, output);
+    if (interruption.signal) throw interrupted(interruption.signal);
+    return decoded;
+  };
+  try {
+    for (const source of sources) {
+      log(`Reading ${source.file}...`);
+      const decoded = await decodeFile(source.file);
+      if (!decoded) throw new UsageError(`Could not read the ${flagsOf(source)} video: ${source.file}`);
+      read.set(source, decoded);
+    }
+    const others = sources.filter((source) => source.path !== main.path);
+    const fewest = Math.min(...others.map((source) => read.get(source)!.frames));
+    if (fewest < main.frames) {
+      // The main video can also come out short of what its metadata says: count what it will really give.
+      const given = await decodeFile(main.file, ["-vf", main.filter, "-frames:v", String(main.frames)]);
+      const needed = given?.frames ?? main.frames;
+      const short = others.find((source) => read.get(source)!.frames < needed);
+      if (short && main.auto && fewest >= 2) {
+        const limit = others.find((source) => read.get(source)!.frames === fewest)!;
+        // Its metadata may be off, and a frame less here would break the count: sample what it really has.
+        const whole = await decodeFile(main.file);
+        if (!whole) throw new UsageError(`Could not read the video: ${main.file}`);
+        sampling = { frames: fewest, filter: exactly(fewest, whole.duration) };
+        log(`Using ${fewest} frames: ${limit.file} has no more.`);
+      } else if (short) {
+        const { frames } = read.get(short)!;
+        const fix = fewest < 2 ? "Use a longer video." : `Use a longer video or --frames ${fewest}.`;
+        throw new UsageError(
+          `The ${flagsOf(short)} video (${short.file}) only has ${frames} ${frames === 1 ? "frame" : "frames"}, and every screen needs ${needed}. ${fix}`,
+        );
+      }
+    }
+    for (const source of others) {
+      const { duration } = read.get(source)!;
+      // In hundredths, as printed: exactly 10% must not depend on rounding.
+      const [own, reference] = [Math.round(duration * 100), Math.round(main.duration * 100)];
+      if (Math.abs(own - reference) * 10 > reference) {
+        log(
+          `The ${flagsOf(source)} video (${source.file}) lasts ${duration.toFixed(2)}s and the main one ${main.duration.toFixed(2)}s: the scenes may not match.`,
+        );
+      }
+    }
+    for (const source of sources) {
+      const { width, height } = read.get(source)!;
+      const warn = (screen: Screen, shape: string, devices: string) =>
+        log(`Warning: the --${screen} video (${source.file}) is ${width}x${height}, wider than ${shape}: ${devices} will only show its centre.`);
+      if (source.screens.includes("mobile") && width > height) warn("mobile", "tall", "phones");
+      if (source.screens.includes("tablet") && width * 3 > height * 4) warn("tablet", "4:3", "tablets");
+    }
+    return { read, sampling };
+  } finally {
+    interruption.stop();
+    if (interruption.signal) process.kill(process.pid, interruption.signal);
+  }
+}
+
 export async function generateSequence(options: GenerateOptions, log: Log = () => {}): Promise<GenerateResult> {
   if (!existsSync(options.input)) throw new UsageError(`Video not found: ${options.input}`);
+  const adaptive = options.auto?.sets === true;
+  const mainPath = await realpath(options.input);
+  const sources: Source[] = [];
+  for (const screen of SCREENS) {
+    const file = options[screen];
+    if (file === undefined) continue;
+    if (!adaptive) throw new UsageError(SCREENS_WITH_WIDTHS);
+    if (!existsSync(file)) throw new UsageError(`--${screen} video not found: ${file}`);
+    const path = await realpath(file);
+    const same = sources.find((source) => source.path === path);
+    if (same) same.screens.push(screen);
+    else sources.push({ file, path, screens: [screen] });
+  }
   const ffmpeg = resolveFfmpeg(options.ffmpeg);
 
   let probe: { code: number; stderr: string };
@@ -267,13 +434,31 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
   const rate = parseFrameRate(probe.stderr);
   const available = availableFrames(duration, rate);
   const autoFrames = options.auto?.frames === true;
-  const frames = autoFrames ? framesFor(duration, available) : Math.min(options.frames, available);
-  if (frames < 2) throw new UsageError("The video produced fewer than 2 frames.");
-  if (!autoFrames && frames < options.frames) {
-    log(`The video only has ${frames} frames; extracting ${frames} instead of ${options.frames}.`);
+  const planned = autoFrames ? framesFor(duration, available) : Math.min(options.frames, available);
+  if (planned < 2) throw new UsageError("The video produced fewer than 2 frames.");
+  if (!autoFrames && planned < options.frames) {
+    log(`The video only has ${planned} frames; extracting ${planned} instead of ${options.frames}.`);
   }
 
   const previous = await checkOutput(options.out, options.force);
+  const largest = adaptive ? ADAPTIVE_SOURCE_WIDTH : options.widths[2];
+  const scale = `scale='min(${largest},iw)':-2:flags=lanczos`;
+  const { read, sampling } = await readSources(
+    sources,
+    {
+      file: options.input,
+      path: mainPath,
+      duration,
+      frames: planned,
+      filter: `fps=${samplingFps(planned, duration)}`,
+      auto: autoFrames,
+    },
+    ffmpeg,
+    log,
+  );
+  const { frames, filter } = sampling;
+  const own: Partial<Record<Screen, Size>> = {};
+  for (const [source, decoded] of read) for (const screen of source.screens) own[screen] = decoded;
   await mkdir(options.out, { recursive: true });
   // Everything is written here first, so a failure never leaves a half-replaced sequence.
   const staging = await mkdtemp(join(options.out, ".scrollframe-new-"));
@@ -281,48 +466,15 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
   const interruption = watchInterrupts(() => extracting);
 
   try {
-    const adaptive = options.auto?.sets === true;
-    const fps = samplingFps(frames, duration);
-    const largest = adaptive ? ADAPTIVE_SOURCE_WIDTH : options.widths[2];
-    log(`Extracting ${frames} frames from ${duration.toFixed(2)}s of video...`);
-    // Streamed, not saved first: two minutes of 4K as PNG files would be gigabytes of temp files.
-    const child = spawn(
-      ffmpeg,
-      [
-        "-hide_banner",
-        "-loglevel", "error",
-        "-i", options.input,
-        "-vf", `fps=${fps},scale='min(${largest},iw)':-2:flags=lanczos`,
-        "-frames:v", String(frames),
-        "-f", "image2pipe",
-        "-c:v", "ppm",
-        "-pix_fmt", "rgb24",
-        "pipe:1",
-      ],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
-    extracting = child;
-    if (interruption.signal) child.kill();
-    let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-    const exited = new Promise<number>((resolve) => {
-      child.on("error", (error) => {
-        stderr += error.message;
-        resolve(1);
-      });
-      child.on("close", (code) => resolve(code ?? 1));
-    });
-
     const base = buildManifest(options, frames, []);
     let sets: FrameSet[] = [];
     let lightSets: LightFrameSet[] = [];
-    /** What each folder is encoded from: a light set is cut like its base, then made smaller. */
-    let encodings: { name: string; dir: string; width: number; height: number; quality: number; crop: FrameSet | null }[] = [];
+    let encodings: Encoding[] = [];
     const bytesBySet: Record<string, number> = {};
-    const encode = async ({ data, width, height }: RawFrame, index: number): Promise<void> => {
+    const encode = async ({ data, width, height }: RawFrame, index: number, into: Encoding[]): Promise<void> => {
       const file = base.pattern.replace("{index}", String(index).padStart(base.padding, "0"));
       // One set after another: the frames themselves are what runs in parallel.
-      for (const set of encodings) {
+      for (const set of into) {
         let image = sharp(data, { raw: { width, height, channels: 3 } });
         if (set.crop) {
           const kept = Math.min(width, Math.round((height * set.crop.width) / set.crop.height));
@@ -343,44 +495,104 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
     };
 
     const parallel = Math.max(2, Math.min(6, availableParallelism() - 1));
-    const working = new Set<Promise<void>>();
-    let failure: unknown;
-    let count = 0;
-    try {
-      for await (const frame of readPpm(child.stdout)) {
-        if (count === 0) {
-          const planned = planOutputSets(options, frame.width, frame.height);
-          const cropOf = (set: FrameSet | undefined) => (set?.maxAspectRatio !== undefined ? set : null);
-          encodings = [
-            ...planned.sets.map((set) => ({ ...set, crop: cropOf(set) })),
-            ...planned.lightSets.map((set) => ({ ...set, crop: cropOf(planned.sets.find((s) => s.name === set.base)) })),
-          ];
-          sets = planned.sets.map(({ quality: _quality, ...set }): FrameSet => set);
-          lightSets = planned.lightSets.map(({ quality: _quality, ...set }): LightFrameSet => set);
-          for (const set of encodings) await mkdir(join(staging, set.dir), { recursive: true });
+    /**
+     * Extracts `amount` frames of a video and encodes each into the sets made from it. `first` gets the
+     * first frame, whose size is the one ffmpeg really gives. Resolves with the number of frames.
+     */
+    const extract = async (
+      input: string,
+      sampling: string,
+      amount: number,
+      into: () => Encoding[],
+      first?: (frame: RawFrame) => Promise<void>,
+    ): Promise<number> => {
+      // Streamed, not saved first: two minutes of 4K as PNG files would be gigabytes of temp files.
+      const child = spawn(
+        ffmpeg,
+        [
+          "-hide_banner",
+          "-loglevel", "error",
+          "-i", input,
+          "-vf", `${sampling},${scale}`,
+          "-frames:v", String(amount),
+          "-f", "image2pipe",
+          "-c:v", "ppm",
+          "-pix_fmt", "rgb24",
+          "pipe:1",
+        ],
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
+      extracting = child;
+      if (interruption.signal) child.kill();
+      let stderr = "";
+      child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+      const exited = new Promise<number>((resolve) => {
+        child.on("error", (error) => {
+          stderr += error.message;
+          resolve(1);
+        });
+        child.on("close", (code) => resolve(code ?? 1));
+      });
+
+      const working = new Set<Promise<void>>();
+      let failure: unknown;
+      let count = 0;
+      try {
+        for await (const frame of readPpm(child.stdout)) {
+          if (count === 0) await first?.(frame);
+          const work = encode(frame, count++, into())
+            .catch((error: unknown) => {
+              failure ??= error;
+            })
+            .finally(() => working.delete(work));
+          working.add(work);
+          if (working.size >= parallel) await Promise.race(working);
+          if (failure || interruption.signal) break;
+          if (amount > 300 && count < amount && count % Math.ceil(amount / 4) === 0) log(`  ${count} of ${amount} frames...`);
         }
-        const work = encode(frame, count++)
-          .catch((error: unknown) => {
-            failure ??= error;
-          })
-          .finally(() => working.delete(work));
-        working.add(work);
-        if (working.size >= parallel) await Promise.race(working);
-        if (failure || interruption.signal) break;
-        if (frames > 300 && count < frames && count % Math.ceil(frames / 4) === 0) log(`  ${count} of ${frames} frames...`);
+      } finally {
+        await Promise.all(working); // nothing may still write into staging when it is removed
+        if (failure || interruption.signal) child.kill();
       }
-    } finally {
-      await Promise.all(working); // nothing may still write into staging when it is removed
-      if (failure || interruption.signal) child.kill();
-    }
-    if (interruption.signal) throw interrupted(interruption.signal);
-    if (failure) throw failure;
-    if ((await exited) !== 0) throw new Error(`ffmpeg failed:\n${stderr}`);
+      if (interruption.signal) throw interrupted(interruption.signal);
+      if (failure) throw failure;
+      if ((await exited) !== 0) throw new Error(`ffmpeg failed:\n${stderr}`);
+      return count;
+    };
+
+    log(`Extracting ${frames} frames from ${duration.toFixed(2)}s of video...`);
+    const mainEncodings = () => encodings.filter((set) => set.path === mainPath);
+    const count = await extract(options.input, filter, frames, mainEncodings, async (frame) => {
+      const planned = planOutputSets(options, frame.width, frame.height, own);
+      const encodingOf = (set: { name: string; dir: string; quality: number } & Size, cut: PlannedSet): Encoding => {
+        const video = sources.find((source) => source.screens.some((screen) => screen === cut.whole));
+        const { file, path } = video ?? { file: options.input, path: mainPath };
+        return { ...set, crop: cut.maxAspectRatio !== undefined && !cut.whole ? cut : null, file, path };
+      };
+      encodings = [
+        ...planned.sets.map((set) => encodingOf(set, set)),
+        ...planned.lightSets.map((set) => encodingOf(set, planned.sets.find((s) => s.name === set.base)!)),
+      ];
+      sets = planned.sets.map(({ quality: _quality, whole: _whole, ...set }): FrameSet => set);
+      lightSets = planned.lightSets.map(({ quality: _quality, ...set }): LightFrameSet => set);
+      for (const set of encodings) await mkdir(join(staging, set.dir), { recursive: true });
+    });
     if (count < 2) throw new UsageError("The video produced fewer than 2 frames.");
 
+    for (const [source, decoded] of read) {
+      if (source.path === mainPath) continue; // its frames were already there
+      log(`Extracting ${count} frames from ${source.file}...`);
+      const given = await extract(source.file, exactly(count, decoded.duration), count, () => encodings.filter((set) => set.path === source.path));
+      if (given !== count) {
+        throw new UsageError(`The ${flagsOf(source)} video (${source.file}) gave ${given} frames instead of ${count}.`);
+      }
+    }
+
+    const several = sources.some((source) => source.path !== mainPath);
     const column = Math.max(8, ...encodings.map((set) => set.name.length));
     for (const set of encodings) {
-      log(`  ${set.name.padEnd(column)} ${set.width}x${set.height}  ${((bytesBySet[set.name] ?? 0) / 1024 / 1024).toFixed(1)} MB`);
+      const size = ((bytesBySet[set.name] ?? 0) / 1024 / 1024).toFixed(1);
+      log(`  ${set.name.padEnd(column)} ${set.width}x${set.height}  ${size} MB${several ? `  from ${set.file}` : ""}`);
     }
     if (lightSets.length > 0) log("  (*-light: used instead of their set only on a slow connection)");
     const manifest: GeneratedManifest = {

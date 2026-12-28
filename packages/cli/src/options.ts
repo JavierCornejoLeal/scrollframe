@@ -5,12 +5,15 @@ import type { Framework } from "./detect.js";
 
 export const HELP = `Usage: scrollframe <video> [options]
 
-Extracts optimized WebP frames (mobile, tablet, desktop) and a manifest.json.
+Extracts optimized WebP frames (mobile, tablet, desktop) and a manifest.json,
+from one video for every screen or, with --mobile and --tablet, one per screen.
 In a terminal it also suggests how to set up your project (Next.js, React,
 Angular, Vue or plain HTML): you confirm or correct the framework, the folder
 and the URL, and it installs the package and writes the component.
 
 Options:
+      --mobile <video>    Another video for phones, used whole (default: a crop of <video>)
+      --tablet <video>    The same for tablets
   -o, --out <dir>         Output folder (default: public/sequence)
   -b, --base-url <url>    Public URL of the output folder (default: derived from --out)
   -f, --frames <n>        Frames, 2-20000, capped at the video's own (default: 15/s, at least 120)
@@ -28,8 +31,17 @@ Options:
   -h, --help              Show this help
 `;
 
+/** Screens that can have a video of their own instead of a crop of the main one. */
+export const SCREENS = ["mobile", "tablet"] as const;
+export type Screen = (typeof SCREENS)[number];
+
 export interface GenerateOptions {
+  /** The main video: every screen without one of its own is made from it. */
   input: string;
+  /** The video for phones, used whole. */
+  mobile?: string;
+  /** The video for tablets, used whole. */
+  tablet?: string;
   out: string;
   baseUrl: string;
   frames: number;
@@ -63,6 +75,9 @@ export const FRAMEWORKS: readonly Framework[] = ["next", "react", "angular", "vu
 export class UsageError extends Error {
   override name = "UsageError";
 }
+
+export const SCREENS_WITH_WIDTHS =
+  "--mobile and --tablet cannot be used with --widths: --widths makes three uncropped sizes of one video. Leave out --widths to use one video per screen.";
 
 const BREAKPOINTS = [
   { name: "mobile", maxViewportWidth: 767 },
@@ -108,6 +123,8 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
     allowPositionals: true,
     tokens: true,
     options: {
+      mobile: { type: "string" },
+      tablet: { type: "string" },
       out: { type: "string", short: "o", default: "public/sequence" },
       "base-url": { type: "string", short: "b" },
       frames: { type: "string", short: "f" },
@@ -130,6 +147,10 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
   if (!input) throw new UsageError("Missing <video>. Run `scrollframe --help`.");
   if (extra.length > 0) throw new UsageError(`Unexpected arguments: ${extra.join(" ")}`);
 
+  if (values.widths !== undefined && SCREENS.some((screen) => values[screen] !== undefined)) {
+    throw new UsageError(SCREENS_WITH_WIDTHS);
+  }
+
   const widths = (values.widths ?? DEFAULT_WIDTHS).split(",").map((w) => toInt(w.trim(), "--widths", 16, 7680));
   if (widths.length !== 3) throw new UsageError("--widths needs exactly three values: mobile,tablet,desktop.");
   if (!(widths[0]! < widths[1]! && widths[1]! < widths[2]!)) {
@@ -147,6 +168,8 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
   return {
     generate: {
       input,
+      mobile: values.mobile,
+      tablet: values.tablet,
       out: values.out,
       baseUrl: values["base-url"] ?? deriveBaseUrl(values.out),
       frames: toInt(values.frames ?? String(DEFAULT_FRAMES), "--frames", 2, MAX_FRAMES),
@@ -213,6 +236,13 @@ export function scrollLengthFor(duration: number): string {
 
 export interface PlannedSet extends FrameSet {
   quality: number;
+  /** Set when the frame is used whole although the set has a `maxAspectRatio`: which video it is from. */
+  whole?: "main" | Screen;
+}
+
+export interface Size {
+  width: number;
+  height: number;
 }
 
 /** The phone breakpoint every manifest has used: older runtimes still choose by it. */
@@ -265,6 +295,37 @@ export function planAdaptiveSets(width: number, height: number): PlannedSet[] {
   return sets;
 }
 
+/** A whole frame inside the largest size the crop can have: never upscaled, even sides. */
+function wholeSize({ width, height }: Size, crop: (typeof CROPS)[number]): Size {
+  const scale = Math.min(1, crop.width / width, Math.round(crop.width / crop.aspect) / height);
+  const side = (value: number) => Math.max(2, 2 * Math.floor(Math.round(value * scale) / 2));
+  return { width: side(width), height: side(height) };
+}
+
+/**
+ * Puts the screens' own videos into the sets planned for a main video of `main` size. Each takes the
+ * name, folder and selection rule of the crop it replaces, or would replace if the main one had it.
+ */
+function planOwnVideos(sets: PlannedSet[], main: Size, own: Partial<Record<Screen, Size>>): PlannedSet[] {
+  if (!own.mobile && !own.tablet) return sets;
+  const portrait = CROPS.flatMap((crop): PlannedSet[] => {
+    const { name, maxViewportWidth, aspect, quality } = crop;
+    const whole = (size: Size, from: PlannedSet["whole"]): PlannedSet[] => [
+      { name, dir: name, maxViewportWidth, maxAspectRatio: aspect, ...size, quality, whole: from },
+    ];
+    const video = own[name];
+    if (video) return whole(wholeSize(video, crop), name);
+    const planned = sets.find((set) => set.name === name);
+    // The tablet rule also matches phones: without a phone rule they would get the tablet's video.
+    if (name === "mobile" && planned?.maxAspectRatio === undefined) {
+      const width = Math.min(PHONE_FULL_WIDTH, main.width);
+      return whole({ width, height: Math.round((width * main.height) / main.width) }, "main");
+    }
+    return planned ? [planned] : [];
+  });
+  return [...portrait, ...sets.filter((set) => !CROPS.some((crop) => crop.name === set.name))];
+}
+
 export function planSets(widths: [number, number, number]): Omit<FrameSet, "height">[] {
   return BREAKPOINTS.map((bp, i) => ({ ...bp, width: widths[i]!, dir: bp.name }));
 }
@@ -307,16 +368,17 @@ export function planLightSets(sets: PlannedSet[]): PlannedLightSet[] {
 
 /**
  * Everything to encode for frames of `width` x `height`: the sets, and in adaptive mode (no
- * --widths) their light sets unless --no-light-sets.
+ * --widths) their light sets unless --no-light-sets. `own` has the size of each screen's own video.
  */
 export function planOutputSets(
   options: Pick<GenerateOptions, "widths" | "quality" | "auto" | "lightSets">,
   width: number,
   height: number,
+  own: Partial<Record<Screen, Size>> = {},
 ): { sets: PlannedSet[]; lightSets: PlannedLightSet[] } {
   const adaptive = options.auto?.sets === true;
   const planned = adaptive
-    ? planAdaptiveSets(width, height)
+    ? planOwnVideos(planAdaptiveSets(width, height), { width, height }, own)
     : planSets(options.widths).map((set): PlannedSet => {
         const w = Math.min(set.width, width);
         return { ...set, width: w, height: Math.round((w * height) / width), quality: options.quality };
