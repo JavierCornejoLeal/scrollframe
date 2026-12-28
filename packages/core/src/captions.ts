@@ -1,11 +1,12 @@
+import { HIDDEN, SHOWN, captionLook, wordMask, type Box, type Rest, type Styles, type WordMask } from "./caption-effects.js";
 import { clamp, progressFromRect } from "./math.js";
 
-/** Share of the scroll a caption takes to fade in or out, at most half its range. */
-const FADE = 0.04;
-
-interface Before {
-  opacity: string;
-  pointerEvents?: string;
+interface Caption {
+  /** The inline values the page had where there are ours now. */
+  own: Map<string, string>;
+  effect?: string | null;
+  /** Missing until it is measured, and again whenever it may have changed. */
+  rest?: Rest;
 }
 
 /** "20%" or a 0-1 number like `progress`; anything else is `fallback`. */
@@ -15,13 +16,45 @@ function edge(value: string | null, fallback: number): number {
   return Number.isNaN(share) ? fallback : clamp(share);
 }
 
-/** An edge at 0 or 1 is where the scroll ends, so there is nothing to fade. */
-function opacityAt(progress: number, from: number, to: number, instant?: boolean): number {
-  if (from >= to) return 0;
-  if (instant) return progress >= from && (progress < to || to === 1) ? 1 : 0;
-  const fade = Math.min(FADE, (to - from) / 2);
-  const shown = Math.min(from === 0 ? 1 : (progress - from) / fade, to === 1 ? 1 : (to - progress) / fade);
-  return Number(clamp(shown).toFixed(3));
+/** Where each word is, in reading order; one split by markup ("<b>W</b>ord") is still one word. */
+function measureWords(text: HTMLElement, { left, top }: DOMRect): WordMask {
+  const words: Box[][] = [];
+  const nodes = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let end: Box | undefined;
+  while (nodes.nextNode()) {
+    const node = nodes.currentNode as Text;
+    for (const { 0: word, index } of node.data.matchAll(/\S+/g)) {
+      range.setStart(node, index);
+      range.setEnd(node, index + word.length);
+      const boxes = [...range.getClientRects()].map((rect) => ({
+        left: rect.left - left,
+        top: rect.top - top,
+        right: rect.right - left,
+        bottom: rect.bottom - top,
+      }));
+      const [first] = boxes;
+      if (!first) continue;
+      const joined =
+        !index && end && (Math.abs(first.left - end.right) < 1 || Math.abs(first.right - end.left) < 1);
+      if (joined) words.at(-1)!.push(...boxes);
+      else words.push(boxes);
+      end = boxes.at(-1);
+    }
+  }
+  return wordMask(words);
+}
+
+function measure(container: HTMLElement, caption: HTMLElement, effect: string | null): Rest {
+  let layer = caption;
+  while (layer.parentElement !== container) layer = layer.parentElement!;
+  const box = caption.getBoundingClientRect();
+  // The layer is pinned while texts come and go, but may not be at this moment.
+  const pinned = Number.parseFloat(getComputedStyle(layer).top) || 0;
+  const top = pinned + (layer === caption ? 0 : box.top - layer.getBoundingClientRect().top);
+  const { translate, scale, filter } = getComputedStyle(caption);
+  const words = effect === "words" ? measureWords(caption, box) : undefined;
+  return { top, bottom: top + box.height, translate, scale, filter, words };
 }
 
 /**
@@ -29,52 +62,79 @@ function opacityAt(progress: number, from: number, to: number, instant?: boolean
  * Without scripting they stay visible. `scope` is a selector prefix, such as "scroll-sequence ".
  */
 export function captionStyles(scope = ""): string {
-  return `@media (scripting:enabled){${scope}[data-sf-from]:not([data-sf-from="0"],[data-sf-from="0%"]){opacity:0}}`;
+  return `@media (scripting:enabled){${scope}[sf-from]:not([sf-from="0"],[sf-from="0%"]){opacity:0}}`;
 }
 
 /**
- * Shows the elements of `container` with `data-sf-from` / `data-sf-to` only in that stretch of its scroll.
- * It follows the scroll by itself: it also works where the engine does not run. Returns how to stop.
+ * Shows the elements of `container` with `sf-from` / `sf-to` only in that stretch of its scroll, coming
+ * and going as the nearest `sf-effect` says. It follows the scroll by itself: it also works where the
+ * engine does not run. Returns how to stop.
  */
 export function trackCaptions(container: HTMLElement): () => void {
-  /** The inline styles each caption had; `pointerEvents` only while they are overridden. */
-  const tracked = new Map<HTMLElement, Before>();
+  const tracked = new Map<HTMLElement, Caption>();
   let rafId = 0;
 
-  const paint = (caption: HTMLElement, opacity: number): void => {
-    let before = tracked.get(caption);
-    if (!before) {
-      before = { opacity: caption.style.opacity };
-      tracked.set(caption, before);
-    }
-    caption.style.opacity = String(opacity);
-    if (!opacity) {
-      before.pointerEvents ??= caption.style.pointerEvents;
-      caption.style.pointerEvents = "none";
-    } else if (before.pointerEvents !== undefined) {
-      caption.style.pointerEvents = before.pointerEvents;
-      before.pointerEvents = undefined;
+  /** Gives back the page's inline styles, except those in `keep`. */
+  const restore = ({ own }: Caption, { style }: HTMLElement, keep: Styles = {}): void => {
+    for (const [name, value] of own) {
+      if (name in keep) continue;
+      style.setProperty(name, value);
+      own.delete(name);
     }
   };
 
-  const restore = ({ opacity, pointerEvents }: Before, caption: HTMLElement): void => {
-    caption.style.opacity = opacity;
-    if (pointerEvents !== undefined) caption.style.pointerEvents = pointerEvents;
-    tracked.delete(caption);
+  const paint = (caption: Caption, element: HTMLElement, look: Styles): void => {
+    restore(caption, element, look);
+    // All are read before any is written: in most engines -webkit-mask-* and mask-* are the same property.
+    for (const name in look) if (!caption.own.has(name)) caption.own.set(name, element.style.getPropertyValue(name));
+    for (const name in look) element.style.setProperty(name, String(look[name]));
   };
 
   const update = (): void => {
-    const captions = [...container.querySelectorAll<HTMLElement>("[data-sf-from],[data-sf-to]")];
-    for (const [caption, before] of tracked) if (!captions.includes(caption)) restore(before, caption);
-    if (!captions.length) return;
+    const elements = [...container.querySelectorAll<HTMLElement>("[sf-from],[sf-to]")];
+    for (const [element, caption] of tracked) {
+      if (elements.includes(element)) continue;
+      restore(caption, element);
+      tracked.delete(element);
+      sizes?.unobserve(element);
+    }
+    if (!elements.length) return;
     const { top, height } = container.getBoundingClientRect();
-    const progress = progressFromRect(top, height, window.innerHeight);
+    const view = { distance: Math.max(1, height - innerHeight), width: innerWidth, height: innerHeight };
+    const progress = progressFromRect(top, height, innerHeight);
     const instant = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    for (const caption of captions) {
-      const from = edge(caption.getAttribute("data-sf-from"), 0);
-      const to = edge(caption.getAttribute("data-sf-to"), 1);
+    const stale: HTMLElement[] = [];
+    for (const element of elements) {
+      let caption = tracked.get(element);
+      if (!caption) {
+        caption = { own: new Map() };
+        tracked.set(element, caption);
+        sizes?.observe(element);
+      }
+      const source = element.closest("[sf-effect]");
+      const effect = container.contains(source) ? source!.getAttribute("sf-effect") : null;
+      if (caption.effect !== effect) caption.rest = undefined;
+      caption.effect = effect;
+      if (!caption.rest && !instant) stale.push(element);
+    }
+    if (stale.length) {
+      // Texts may be inside others: none may be moved while measuring. Opacity stays, or the page's transitions would run.
+      for (const [element, caption] of tracked) restore(caption, element, HIDDEN);
+      for (const element of stale) {
+        const caption = tracked.get(element)!;
+        caption.rest = measure(container, element, caption.effect!);
+      }
+      // Measuring is what makes the browser ask for the fonts.
+      if (document.fonts?.status === "loading") document.fonts.ready.then(remeasure);
+    }
+    for (const [element, caption] of tracked) {
+      const from = edge(element.getAttribute("sf-from"), 0);
+      const to = edge(element.getAttribute("sf-to"), 1);
       // Whoever moves through the page with the keyboard has to see where they are.
-      paint(caption, caption.matches(":focus-within") ? 1 : opacityAt(progress, from, to, instant));
+      const look = element.matches(":focus-within")
+        ? SHOWN
+        : captionLook(caption.effect!, progress, from, to, view, instant ? undefined : caption.rest);
+      paint(caption, element, look);
     }
   };
 
@@ -85,13 +145,30 @@ export function trackCaptions(container: HTMLElement): () => void {
     });
   };
 
-  const observer = typeof MutationObserver === "undefined" ? null : new MutationObserver(schedule);
-  observer?.observe(container, { childList: true, subtree: true, attributeFilter: ["data-sf-from", "data-sf-to"] });
+  const remeasure = (): void => {
+    for (const caption of tracked.values()) caption.rest = undefined;
+    schedule();
+  };
+
+  const observer =
+    typeof MutationObserver === "undefined"
+      ? null
+      : new MutationObserver((records) => {
+          for (const [element, caption] of tracked)
+            if (records.some(({ target }) => element.contains(target))) caption.rest = undefined;
+          schedule();
+        });
+  observer?.observe(container, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+    attributeFilter: ["sf-from", "sf-to", "sf-effect"],
+  });
   // The section changes height when its manifest arrives: a page restored halfway down gets no scroll for that.
-  const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+  const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(remeasure);
   sizes?.observe(container);
   window.addEventListener("scroll", schedule, { passive: true });
-  window.addEventListener("resize", schedule, { passive: true });
+  window.addEventListener("resize", remeasure, { passive: true });
   container.addEventListener("focusin", schedule);
   container.addEventListener("focusout", schedule);
   update();
@@ -100,10 +177,12 @@ export function trackCaptions(container: HTMLElement): () => void {
     observer?.disconnect();
     sizes?.disconnect();
     window.removeEventListener("scroll", schedule);
-    window.removeEventListener("resize", schedule);
+    window.removeEventListener("resize", remeasure);
     container.removeEventListener("focusin", schedule);
     container.removeEventListener("focusout", schedule);
     cancelAnimationFrame(rafId);
-    tracked.forEach(restore);
+    // Fonts may still arrive: nothing is scheduled any more.
+    rafId = -1;
+    for (const [element, caption] of tracked) restore(caption, element);
   };
 }

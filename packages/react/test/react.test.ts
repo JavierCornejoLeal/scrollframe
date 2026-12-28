@@ -23,7 +23,7 @@ function render(props: Partial<Parameters<typeof ScrollSequence>[0]> = {}) {
 }
 
 const captionStyle =
-  '<style>@media (scripting:enabled){picture+canvas+div [data-sf-from]:not([data-sf-from="0"],[data-sf-from="0%"]){opacity:0}}</style>';
+  '<style>@media (scripting:enabled){picture+canvas+div [sf-from]:not([sf-from="0"],[sf-from="0%"]){opacity:0}}</style>';
 
 describe("ScrollSequence (SSR)", () => {
   it("server-renders an indexable poster with alt text and fixed dimensions", () => {
@@ -74,11 +74,16 @@ describe("ScrollSequence (SSR)", () => {
 
   it("server-renders the text of a caption, hidden until the script runs only by the style before it", () => {
     const html = renderToString(
-      createElement(ScrollSequence, { manifest, alt: "x" }, createElement("p", { "data-sf-from": "20%" }, "Later")),
+      createElement(ScrollSequence, { manifest, alt: "x" }, createElement("p", { "sf-from": "20%" }, "Later")),
     );
-    expect(html).toContain('<p data-sf-from="20%">Later</p>');
+    expect(html).toContain('<p sf-from="20%">Later</p>');
     expect(html.indexOf(captionStyle)).toBeGreaterThan(-1);
     expect(html.indexOf(captionStyle)).toBeLessThan(html.indexOf("Later"));
+  });
+
+  it("puts sf-effect on the section, where its texts look for it", () => {
+    expect(render({ "sf-effect": "words" })).toMatch(/^<section sf-effect="words"/);
+    expect(render()).not.toContain("sf-effect");
   });
 
   it("takes the scroll length of the sequence unless told otherwise", () => {

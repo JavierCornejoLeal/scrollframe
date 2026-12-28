@@ -1,4 +1,4 @@
-// Texts tied to a stretch of the scroll (data-sf-from / data-sf-to), in the React page and in the plain HTML page.
+// Texts tied to a stretch of the scroll (sf-from / sf-to), in the React page and in the plain HTML page.
 import { expect, test } from "@playwright/test";
 
 const PAGES = [
@@ -19,7 +19,7 @@ const scrollTo = (page, root, progress) =>
 
 const opacities = (page) =>
   page.evaluate(() =>
-    [...document.querySelectorAll("[data-sf-from], [data-sf-to]")].map((el) => Number(getComputedStyle(el).opacity)),
+    [...document.querySelectorAll("[sf-from], [sf-to]")].map((el) => Math.ceil(Number(getComputedStyle(el).opacity))),
   );
 
 for (const { name, url, root } of PAGES) {
@@ -29,7 +29,8 @@ for (const { name, url, root } of PAGES) {
       for (const [progress, expected] of [
         [0, [1, 0, 0]],
         [0.15, [1, 0, 0]],
-        [0.3, [0, 0, 0]],
+        [0.29, [1, 0, 0]],
+        [0.31, [0, 1, 0]],
         [0.45, [0, 1, 0]],
         [0.65, [0, 0, 0]],
         [1, [0, 0, 1]],
@@ -54,7 +55,7 @@ for (const { name, url, root } of PAGES) {
     test("a link in a hidden text shows it on focus, and a hidden text takes no clicks", async ({ page }) => {
       await page.goto(url);
       await expect.poll(() => opacities(page)).toEqual([1, 0, 0]);
-      const last = page.locator("[data-sf-from='.7']");
+      const last = page.locator("[sf-from='.7']");
       await expect(last).toHaveCSS("pointer-events", "none");
       await page.getByRole("link", { name: "menu" }).evaluate((link) => link.focus({ preventScroll: true }));
       await expect(last).toHaveCSS("opacity", "1");

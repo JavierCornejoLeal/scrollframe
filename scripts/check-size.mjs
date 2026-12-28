@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 const BUDGETS = [
-  { file: "packages/core/dist/index.js", limit: 9600 },
+  { file: "packages/core/dist/index.js", limit: 11600 },
   { file: "packages/react/dist/index.js", limit: 1250 },
-  { file: "packages/element/dist/index.global.js", limit: 10000 },
+  { file: "packages/element/dist/index.global.js", limit: 11800 },
 ];
 
 const root = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), ".."));
