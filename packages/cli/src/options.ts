@@ -330,6 +330,7 @@ export function buildManifest(
   frameCount: number,
   sets: FrameSet[],
   lightSets: LightFrameSet[] = [],
+  blockOverscroll = false,
 ): GeneratedManifest {
   return {
     version: 1,
@@ -338,6 +339,7 @@ export function buildManifest(
     pattern: "frame-{index}.webp",
     padding: Math.max(4, String(frameCount - 1).length),
     poster: "poster.webp",
+    blockOverscroll, // always written, before the long lists, so people find it
     sets,
     ...(lightSets.length > 0 ? { lightSets } : {}),
   };

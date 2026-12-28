@@ -95,6 +95,16 @@ The current progress (0 to 1) is exposed as the CSS variable `--sf-progress` on 
 
 Use `onProgress={(progress, frame) => ...}` when you need it in JavaScript.
 
+## Block the page bounce
+
+Some browsers let the page bounce past its top or bottom on a fast scroll, and the scene seems to jump. To stop it, change `blockOverscroll` to `true` in the generated `manifest.json`:
+
+```json
+"blockOverscroll": true
+```
+
+It is off by default because it affects the whole page, not just the sequence, and it disables pull-to-refresh in some mobile browsers. It works by setting `overscroll-behavior-y: none` on `<html>` while the sequence is on the page; your own inline value comes back afterwards. Generating the sequence again with `--force` keeps your `true`. If your `manifest.json` is older and has no such line, add it.
+
 ## What the CLI does in your project
 
 Run it once with `npx @scrollframe/cli <video>` (or `pnpm dlx`), or install it (`npm i -D @scrollframe/cli`) and call the `scrollframe` command from your scripts. Nothing happens at install time: everything happens when the command runs, after you confirm.
@@ -311,7 +321,7 @@ pnpm e2e         # packs the tarballs, installs them in a throwaway app and runs
 | Coverage (all `packages/*/src`) | lines 98%, statements 98%, branches 93%, functions 99% | `vitest.config.ts` |
 | `@scrollframe/core` `dist/index.js` | 9600 B gzip | `scripts/check-size.mjs` |
 | `@scrollframe/react` `dist/index.js` | 1250 B gzip | `scripts/check-size.mjs` |
-| `@scrollframe/element` `dist/index.global.js` | 9800 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/element` `dist/index.global.js` | 10000 B gzip | `scripts/check-size.mjs` |
 
 `pnpm size` never builds, and fails when an entry is missing, empty or over budget. To check another checkout, pass its root: `node scripts/check-size.mjs <repo-root>`.
 

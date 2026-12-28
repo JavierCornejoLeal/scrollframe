@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
-import type { FrameSet } from "@scrollframe/core";
+import { parseManifest, type FrameSet } from "@scrollframe/core";
 import sharp from "sharp";
 import {
   UsageError,
@@ -98,6 +98,15 @@ async function checkOutput(out: string, force: boolean): Promise<string[]> {
     throw new UsageError(`${out} already contains a sequence. Use --force to overwrite it.`);
   }
   return owned;
+}
+
+/** The `blockOverscroll` a user turned on by hand in the sequence about to be replaced; false without a valid one. */
+async function previousBlockOverscroll(out: string): Promise<boolean> {
+  try {
+    return parseManifest(JSON.parse(await readFile(join(out, "manifest.json"), "utf8"))).blockOverscroll === true;
+  } catch {
+    return false;
+  }
 }
 
 export interface SwapFs {
@@ -375,7 +384,7 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
     }
     if (lightSets.length > 0) log("  (*-light: used instead of their set only on a slow connection)");
     const manifest: GeneratedManifest = {
-      ...buildManifest(options, count, sets, lightSets),
+      ...buildManifest(options, count, sets, lightSets, await previousBlockOverscroll(options.out)),
       padding: base.padding, // the one the files were named with
       // Every CLI run: the duration is known whatever decided the frames and sizes. API callers without `auto` keep 0.4.0's manifest.
       ...(options.auto ? { scrollLength: scrollLengthFor(duration) } : {}),

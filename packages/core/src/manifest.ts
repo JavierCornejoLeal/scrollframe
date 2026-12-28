@@ -37,6 +37,8 @@ export interface SequenceManifest {
   scrollLength?: string;
   /** Smaller variants of some `sets`, chosen instead of their base on a slow connection. */
   lightSets?: LightSet[];
+  /** Stop the whole page from bouncing past its ends while the sequence is alive. Default false. */
+  blockOverscroll?: boolean;
 }
 
 export class ManifestError extends Error {
@@ -89,6 +91,10 @@ export function parseManifest(input: unknown): SequenceManifest {
   if (scrollLength !== undefined && (typeof scrollLength !== "string" || !CSS_LENGTH.test(scrollLength))) {
     throw new ManifestError("`scrollLength` must be a CSS length such as `630vh`.");
   }
+  const { blockOverscroll } = input;
+  if (blockOverscroll !== undefined && typeof blockOverscroll !== "boolean") {
+    throw new ManifestError("`blockOverscroll` must be a boolean.");
+  }
   const lightSets = input.lightSets ?? [];
   if (!Array.isArray(lightSets)) throw new ManifestError("`lightSets` must be an array.");
   // Messages shaped like those of `sets`, which gzip shares. One light set per base, every folder its own.
@@ -123,6 +129,7 @@ export function parseManifest(input: unknown): SequenceManifest {
     sets: sortSets(sets),
     ...(scrollLength === undefined ? {} : { scrollLength }),
     ...(light.length ? { lightSets: light } : {}),
+    ...(blockOverscroll === undefined ? {} : { blockOverscroll }),
   };
 }
 

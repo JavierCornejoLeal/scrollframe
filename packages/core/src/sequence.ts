@@ -1,4 +1,5 @@
 import { frameUrl, lightVariant, selectFrameSet, type FrameSet, type SequenceManifest } from "./manifest.js";
+import { blockOverscroll } from "./overscroll.js";
 import { spanPage } from "./span.js";
 import { clamp, coarseToFineOrder, frameIndexFromProgress, nearestLoaded, progressFromRect } from "./math.js";
 
@@ -240,6 +241,8 @@ export class ScrollSequence {
   private trimmedAt = 0;
   /** Stops spanning the page; set while fullWidth is on. */
   private unspan: (() => void) | null = null;
+  /** Gives the page its bounce back; set while the manifest's blockOverscroll is on. */
+  private unblock: (() => void) | null = null;
   private ready = false;
   private destroyed = false;
   /** The section has been near the viewport at least once, so frames are wanted. */
@@ -278,6 +281,7 @@ export class ScrollSequence {
     if (this.observer || this.destroyed) return this;
     // Also with only the poster (reduced motion, Save-Data).
     if (this.options.fullWidth && typeof window !== "undefined") this.unspan = spanPage(this.options.container);
+    if (this.options.manifest.blockOverscroll) this.unblock ??= blockOverscroll();
     if (prefersStaticMedia()) return this;
     const blocker = findStickyBlocker(this.options.container);
     if (blocker) {
@@ -332,6 +336,8 @@ export class ScrollSequence {
     this.releaseFrames();
     this.unspan?.();
     this.unspan = null;
+    this.unblock?.();
+    this.unblock = null;
   }
 
   get progress(): number {
