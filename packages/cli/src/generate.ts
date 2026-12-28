@@ -7,11 +7,13 @@ import { join } from "node:path";
 import { parseManifest, type FrameSet } from "@scrollframe/core";
 import sharp from "sharp";
 import {
+  FOCUS_WITH_WIDTHS,
   SCREENS,
   SCREENS_WITH_WIDTHS,
   UsageError,
   availableFrames,
   buildManifest,
+  cropLeft,
   framesFor,
   parseDuration,
   parseFrameRate,
@@ -184,6 +186,8 @@ interface Encoding extends Size {
   dir: string;
   quality: number;
   crop: FrameSet | null;
+  /** Where across the frame the crop is centred, 0-100. */
+  focus: number;
   /** The video it is made from, and its real path. */
   file: string;
   path: string;
@@ -417,6 +421,7 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
     if (same) same.screens.push(screen);
     else sources.push({ file, path, screens: [screen] });
   }
+  if (options.focus && !adaptive) throw new UsageError(FOCUS_WITH_WIDTHS);
   const ffmpeg = resolveFfmpeg(options.ffmpeg);
 
   let probe: { code: number; stderr: string };
@@ -478,7 +483,7 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
         let image = sharp(data, { raw: { width, height, channels: 3 } });
         if (set.crop) {
           const kept = Math.min(width, Math.round((height * set.crop.width) / set.crop.height));
-          image = image.extract({ left: Math.floor((width - kept) / 2), top: 0, width: kept, height });
+          image = image.extract({ left: cropLeft(width, kept, set.focus), top: 0, width: kept, height });
         }
         const target = join(staging, set.dir, file);
         const info = await image
@@ -567,7 +572,10 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
       const encodingOf = (set: { name: string; dir: string; quality: number } & Size, cut: PlannedSet): Encoding => {
         const video = sources.find((source) => source.screens.some((screen) => screen === cut.whole));
         const { file, path } = video ?? { file: options.input, path: mainPath };
-        return { ...set, crop: cut.maxAspectRatio !== undefined && !cut.whole ? cut : null, file, path };
+        const crop = cut.maxAspectRatio !== undefined && !cut.whole ? cut : null;
+        const screen = SCREENS.find((name) => name === cut.name);
+        const focus = (screen && options.focus?.[screen]) ?? 50;
+        return { ...set, crop, focus, file, path };
       };
       encodings = [
         ...planned.sets.map((set) => encodingOf(set, set)),
@@ -595,6 +603,11 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
       log(`  ${set.name.padEnd(column)} ${set.width}x${set.height}  ${size} MB${several ? `  from ${set.file}` : ""}`);
     }
     if (lightSets.length > 0) log("  (*-light: used instead of their set only on a slow connection)");
+    if (options.focus) {
+      const crops = encodings.filter((set) => set.crop?.name === set.name);
+      const centres = crops.map((set) => `${set.name} on ${set.focus}%`).join(", ");
+      log(centres ? `  (crops centred by --focus: ${centres})` : "  (--focus had nothing to move: no set is a crop)");
+    }
     const manifest: GeneratedManifest = {
       ...buildManifest(options, count, sets, lightSets, await previousBlockOverscroll(options.out)),
       padding: base.padding, // the one the files were named with
