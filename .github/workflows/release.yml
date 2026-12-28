@@ -81,6 +81,9 @@ jobs:
     permissions:
       contents: write
       id-token: write
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+      publishedPackages: ${{ steps.publish.outputs.publishedPackages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -90,12 +93,53 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
+      - id: publish
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
         with:
           publish: pnpm release
+          # One release per version instead of one per package: see the `release-notes` job.
+          createGithubReleases: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           # Signed provenance links each npm tarball to this repository and workflow run.
           NPM_CONFIG_PROVENANCE: "true"
+      # With its releases off, the action leaves the npm tags (`@scrollframe/core@0.9.0`) only in this checkout.
+      # Also after a partial failure, for the packages that did reach npm.
+      - name: Push the npm tags
+        if: ${{ !cancelled() && steps.publish.outputs.published == 'true' }}
+        shell: bash
+        env:
+          PUBLISHED_PACKAGES: ${{ steps.publish.outputs.publishedPackages }}
+        run: |
+          jq -r '.[] | "refs/tags/\(.name)@\(.version)"' <<< "$PUBLISHED_PACKAGES" | xargs git push origin || {
+            echo "::error title=npm tags not pushed::The packages in this run are already on npm; only their git tags are missing. Create and push them by hand on this commit, then run release-notes.mjs (docs/releases/README.md)."
+            exit 1
+          }
+
+  # Its own job, so that a failure here never marks the publication as failed: `publish` stays green, and
+  # "Re-run failed jobs" repeats only this one, which updates the release if it already exists.
+  release-notes:
+    name: GitHub release (npm is already published)
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED_PACKAGES: ${{ needs.publish.outputs.publishedPackages }}
+        run: |
+          node .github/scripts/release-notes.mjs || {
+            echo "::error title=Only the GitHub release failed::The packages are already on npm: do not publish again. Re-run this job, or run release-notes.mjs by hand (docs/releases/README.md)."
+            exit 1
+          }
