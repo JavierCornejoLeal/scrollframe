@@ -2,6 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { PROGRESS_CSS_VAR, ScrollSequence, parseManifest, type ScrollSequenceOptions } from "../src/index.js";
 
+// These tests simulate many seconds of scrolling: about a second at most here, 15 times more on a slow Windows runner.
+vi.setConfig({ testTimeout: 30_000 });
+
 const manifest = parseManifest({
   version: 1,
   frameCount: 40,
@@ -1249,8 +1252,6 @@ describe("off-thread decoding in Chromium", () => {
   });
 });
 
-// Hundreds of simulated animation frames: slow CI runners need more than the 5 s default.
-const SIMULATION_TIMEOUT_MS = 30_000;
 
 describe("decoded memory", () => {
   /** 1296x2160 (11.2 MB decoded) below 768 px, 3840x2160 (33.2 MB) above. */
@@ -1465,7 +1466,7 @@ describe("decoded memory", () => {
     expect(reverse.onFrame).toBeGreaterThanOrEqual(0.9);
     expect(open().length).toBeLessThanOrEqual(14);
     expect(drawn().index).toBe(0);
-  }, SIMULATION_TIMEOUT_MS);
+  });
 
   it("on a fast sweep with slow decodes, decodes the engine's frame when it is not on screen", async () => {
     const { requests, complete } = holdDecodes(); // slower than the frames the scroll moves
@@ -1495,7 +1496,7 @@ describe("decoded memory", () => {
     }
     expect(missed).toEqual([]);
     expect(drawn().index).toBe(0);
-  }, SIMULATION_TIMEOUT_MS);
+  });
 
   it.each([5, 20])(
     "with %i ms decodes, never draws past the engine's frame on the way to a jump, so it never goes back, and lands on it",
@@ -1529,7 +1530,6 @@ describe("decoded memory", () => {
         expect(drawn().index).toBe(target);
       }
     },
-    SIMULATION_TIMEOUT_MS,
   );
 
   it.each([
@@ -1564,7 +1564,6 @@ describe("decoded memory", () => {
       expect(shown).toEqual([...shown].sort((a, b) => (a - b) * sign));
       expect(drawn().index).toBe(destination);
     },
-    SIMULATION_TIMEOUT_MS,
   );
 
   it("allows a neighbour when the destination download fails after settling", async () => {
@@ -1589,7 +1588,7 @@ describe("decoded memory", () => {
     fail();
     await settle(10);
     expect(drawn().index).toBe(270);
-  }, SIMULATION_TIMEOUT_MS);
+  });
 
   it("frees every bitmap of the old frame set and keeps fewer of a larger one", async () => {
     start();
@@ -1873,7 +1872,6 @@ describe("downloads on a constrained connection", () => {
       expect(inFlight).toBe(6);
       expect(repeated).toBe(0);
     },
-    SIMULATION_TIMEOUT_MS,
   );
 
   it.each([
@@ -1892,7 +1890,6 @@ describe("downloads on a constrained connection", () => {
       expect(inFlight).toBe(6);
       expect(repeated).toBe(0);
     },
-    SIMULATION_TIMEOUT_MS,
   );
 
   it.each([
@@ -1915,7 +1912,6 @@ describe("downloads on a constrained connection", () => {
       expect(inFlight).toBe(6);
       expect(repeated).toBe(0);
     },
-    SIMULATION_TIMEOUT_MS,
   );
 
   it(
@@ -1944,6 +1940,5 @@ describe("downloads on a constrained connection", () => {
       expect(sorted.slice(1).map((frame, k) => frame - sorted[k]!)).toEqual([1, 1, 1, 1, 1]);
       for (const frame of eased) expect(Math.abs(frame - engine), `frame ${frame}`).toBeLessThanOrEqual(3);
     },
-    SIMULATION_TIMEOUT_MS,
   );
 });
