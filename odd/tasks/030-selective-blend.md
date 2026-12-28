@@ -10,7 +10,7 @@ Scratch-only prototype on 0.6.0, same phone fixture as 029.
 ## Log
 - L1 Dale
 - L2 029 B did not feel clearly better. Preserve A and leave the published package unchanged.
-- L3: C built from core src with a change to draw() and its metadata only. RED on unmodified bundle, then 10/10 bracket/direction cases (span 4 yes, 5 no, one-sided no, exact frame replaces blend). Manual A/C page passed in Chromium, Firefox, WebKit (scroll, switch keeping position, reset, jump, final pixels). Scratch /var/folders/k9/247tc4717njbmftlm43lb49c0000gn/T/gpoKxbGk/tmp.GnS5G9RvKQ/consumer/ac/, served on 127.0.0.1:4188.
+- L3: C built from core src with a change to draw() and its metadata only. RED on unmodified bundle, then 10/10 bracket/direction cases (span 4 yes, 5 no, one-sided no, exact frame replaces blend). Manual A/C page passed in Chromium, Firefox, WebKit (scroll, switch keeping position, reset, jump, final pixels). Scratch a local scratch folder, served on 127.0.0.1:4188.
 - L4 dale continua
 - L5: 12/12 runs passed (A/C, 3 engines, 2 rounds, order alternated), 640×360 phone fixture, 390×844 DPR 2, 5 Mbps shared, 100 ms. First attempt stopped on a harness assertion that every shown index had been requested; it now covers real frames only, while blends are checked separately (inputs bracket the target, span <=4, target not decoded): 0 invalid.
 - L6: A→C, mean luma error of the canvas against the frame the engine asked for (pixels >=25): forward 9.87→7.26, reverse 6.63→4.23, jumps 14.45→13.04. Edges absent from the real frame, mean pixels per sample: 94→65, 61→33, 333→306. Blur and frame-to-frame sharpness changes were not measured.
