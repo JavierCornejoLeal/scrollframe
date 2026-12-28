@@ -116,6 +116,36 @@ describe("ScrollSequence lifecycle", () => {
   });
 });
 
+describe("ScrollSequence captions", () => {
+  const scrollListeners = () => {
+    const added = vi.spyOn(window, "addEventListener");
+    const removed = vi.spyOn(window, "removeEventListener");
+    const scrolls = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(([type]) => type === "scroll").length;
+    return () => scrolls(added) - scrolls(removed);
+  };
+
+  it("hides a caption out of its range, with one tracker under StrictMode, and cleans up on unmount", () => {
+    const live = scrollListeners();
+    render({ children: createElement("p", { "data-sf-from": "20%", "data-sf-to": "10%" }, "Never") }, true);
+    const caption = host.querySelector("p")!;
+    expect([caption.style.opacity, caption.style.pointerEvents]).toEqual(["0", "none"]);
+    expect(live()).toBe(1);
+    act(() => root.unmount());
+    expect([caption.style.opacity, caption.style.pointerEvents]).toEqual(["", ""]);
+    expect(live()).toBe(0);
+    vi.restoreAllMocks();
+    root = createRoot(host); // afterEach unmounts again
+  });
+
+  it("leaves children without the attributes alone", () => {
+    const read = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    render({ children: createElement("p", null, "Plain") });
+    expect(host.querySelector("p")!.hasAttribute("style")).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+});
+
 describe("ScrollSequence keys", () => {
   it("renders one <source> per set without duplicate React keys when two sets share a width", () => {
     const twins = {

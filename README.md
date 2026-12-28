@@ -63,7 +63,29 @@ Frames are decorative: the canvas is `aria-hidden` and frames have no alt text. 
 
 ## Overlays
 
-Anything you pass as `children` is rendered on top of the sequence. The current progress (0 to 1) is exposed as the CSS variable `--sf-progress` on the section, so overlays can animate without React re-renders:
+Anything you pass as `children` is rendered on top of the sequence.
+
+### Texts that come and go
+
+Give any element inside the sequence the stretch of the scroll where it should be seen. It works the same in React, Vue, Angular and plain HTML, with no CSS to write:
+
+```html
+<h1 data-sf-to="25%">Take a clean glass.</h1>
+<p data-sf-from="30%" data-sf-to="60%">Let it settle.</p>
+<p data-sf-from="70%">Now it's ready.</p>
+```
+
+- `data-sf-from` and `data-sf-to` take a percentage (`"30%"`) or a number from 0 to 1 (`".3"`). Leave one out to start at the beginning or stay until the end.
+- Texts fade in and out inside their stretch, so one that ends at `50%` never overlaps one that starts there.
+- You decide where they go and how they look. To place several in the same spot, give them the same position in your CSS.
+- With reduced motion they switch without fading, and they keep working when only the poster is shown.
+- Hidden texts take no clicks and stay available to screen readers. A hidden text with a link or button shows itself when that control gets keyboard focus.
+
+Only the opacity (and `pointer-events`) of those elements is changed, as inline styles.
+
+### Your own animations
+
+The current progress (0 to 1) is exposed as the CSS variable `--sf-progress` on the section, so overlays can animate without React re-renders:
 
 ```css
 .headline {
@@ -262,6 +284,7 @@ import manifest from "../public/sequence/manifest.json";
 | `full-width` | `false` follows the width of the parent. By default the element spans the page. |
 | `base-url` | Overrides the manifest `baseUrl` (e.g. a CDN). |
 | `priority="false"` | For a sequence below the fold: the poster loads lazily. |
+| `data-sf-from`, `data-sf-to` (on children) | Show that child only in that stretch of the scroll. See [Texts that come and go](#texts-that-come-and-go). |
 | `sf-progress` event | `detail: { progress, frame }` while scrolling. `--sf-progress` is also set for CSS. |
 | `sf-ready` event | The first frame is painted on the canvas. |
 | `sf-error` event | `detail: { error }`: the manifest could not be loaded or is invalid. |
@@ -287,8 +310,8 @@ pnpm e2e         # packs the tarballs, installs them in a throwaway app and runs
 | --- | --- | --- |
 | Coverage (all `packages/*/src`) | lines 98%, statements 98%, branches 93%, functions 99% | `vitest.config.ts` |
 | `@scrollframe/core` `dist/index.js` | 9600 B gzip | `scripts/check-size.mjs` |
-| `@scrollframe/react` `dist/index.js` | 1150 B gzip | `scripts/check-size.mjs` |
-| `@scrollframe/element` `dist/index.global.js` | 9000 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/react` `dist/index.js` | 1250 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/element` `dist/index.global.js` | 9800 B gzip | `scripts/check-size.mjs` |
 
 `pnpm size` never builds, and fails when an entry is missing, empty or over budget. To check another checkout, pass its root: `node scripts/check-size.mjs <repo-root>`.
 

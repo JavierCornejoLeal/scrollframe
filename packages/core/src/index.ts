@@ -20,6 +20,7 @@ export {
   type PosterMarkupOptions,
   type PosterSource,
 } from "./poster.js";
+export { captionStyles, trackCaptions } from "./captions.js";
 export { clamp, coarseToFineOrder, frameIndexFromProgress, nearestLoaded, progressFromRect } from "./math.js";
 export { spanPage } from "./span.js";
 export {
