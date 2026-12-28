@@ -1,5 +1,12 @@
 # @scrollframe/cli
 
+## 0.9.0
+
+### Patch Changes
+
+- Updated dependencies [f473104]
+  - @scrollframe/core@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes
