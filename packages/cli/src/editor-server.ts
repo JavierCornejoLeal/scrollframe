@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { MAX_ZOOM } from "../editor/framing.js";
 import { SCREENS, type Screen } from "./options.js";
 
 /** The page's own files: next to both src/ and dist/. */
@@ -10,6 +11,7 @@ const FILES: Record<string, [file: string, type: string]> = {
   "": ["index.html", "text/html; charset=utf-8"],
   "style.css": ["style.css", "text/css; charset=utf-8"],
   "editor.js": ["editor.js", "text/javascript; charset=utf-8"],
+  "framing.js": ["framing.js", "text/javascript; charset=utf-8"],
 };
 const MAX_BODY = 1024;
 
@@ -23,8 +25,16 @@ const HEADERS = {
   "Cache-Control": "no-store",
 };
 
+/** What the page asks for each screen: `focus` is where the crop is, or where it starts if it moves to `end`. */
+export interface ScreenRequest {
+  focus: number;
+  move: boolean;
+  end: number;
+  zoom: number;
+}
+
 /** What the page asks for: only numbers and yes or no, never a path. */
-export type EditorRequest = Record<Screen, { focus: number }> & {
+export type EditorRequest = Record<Screen, ScreenRequest> & {
   videos: boolean;
   replace: boolean;
 };
@@ -42,6 +52,8 @@ export interface EditorApp {
   /** What the page needs once, as JSON. */
   session: unknown;
   images: Buffer[];
+  /** What the page works the limits of the zoom out with, as it moves the frames. */
+  edges: Buffer;
   state(): EditorState;
   generate(request: EditorRequest): Promise<{ status: number; body: unknown }>;
   /** Called with the number of pages open each time it changes. */
@@ -50,6 +62,8 @@ export interface EditorApp {
 
 export interface EditorServer {
   url: string;
+  /** Leads to `url` once: for the command that opens the browser, which other users of this computer can see. */
+  openingUrl: string;
   /** Sends the state to every open page. */
   update(): void;
   close(): Promise<void>;
@@ -87,13 +101,14 @@ function parseRequest(text: string): EditorRequest {
     // null is refused below
   }
   const request = exactly(json, [...SCREENS, "videos", "replace"]);
+  const within = (value: unknown, most: number) => typeof value === "number" && value >= 0 && value <= most;
   const valid =
     request &&
     typeof request.videos === "boolean" &&
     typeof request.replace === "boolean" &&
     SCREENS.every((screen) => {
-      const focus = exactly(request[screen], ["focus"])?.focus;
-      return typeof focus === "number" && focus >= 0 && focus <= 100;
+      const crop = exactly(request[screen], ["focus", "move", "end", "zoom"]);
+      return crop && within(crop.focus, 100) && typeof crop.move === "boolean" && within(crop.end, 100) && within(crop.zoom, MAX_ZOOM);
     });
   if (!valid) throw new Refused(400, "That request is not valid.");
   return request as unknown as EditorRequest;
@@ -103,7 +118,10 @@ function parseRequest(text: string): EditorRequest {
 export async function startEditorServer(app: EditorApp): Promise<EditorServer> {
   const files = new Map<string, [body: Buffer, type: string]>();
   for (const [path, [file, type]] of Object.entries(FILES)) files.set(path, [await readFile(new URL(file, PAGE)), type]);
-  const root = `/${randomBytes(24).toString("base64url")}/`;
+  const secret = () => randomBytes(24).toString("base64url");
+  const root = `/${secret()}/`;
+  const opening = `/${secret()}`;
+  let opened = false;
   const pages = new Set<ServerResponse>();
   let host = "";
   const stateEvent = () => `event: state\ndata: ${JSON.stringify(app.state())}\n\n`;
@@ -130,6 +148,11 @@ export async function startEditorServer(app: EditorApp): Promise<EditorServer> {
     // Any other name could be a website that points its own domain at this computer.
     if (request.headers.host !== host || (origin !== undefined && origin !== `http://${host}`)) throw new Refused(403, "Not allowed.");
     const url = request.url ?? "";
+    if (url === opening && !opened && request.method === "GET") {
+      opened = true;
+      response.writeHead(302, { ...HEADERS, Location: root }).end();
+      return;
+    }
     if (!url.startsWith(root)) throw new Refused(404, "Not found.");
     const path = url.slice(root.length);
 
@@ -141,11 +164,12 @@ export async function startEditorServer(app: EditorApp): Promise<EditorServer> {
     }
     const file = files.get(path);
     const image = app.images[Number(/^frames\/(\d{1,3})\.jpg$/.exec(path)?.[1] ?? -1)];
-    if (!file && !image && path !== "session" && path !== "events") throw new Refused(404, "Not found.");
+    if (!file && !image && !["session", "edges", "events"].includes(path)) throw new Refused(404, "Not found.");
     if (request.method !== "GET") throw new Refused(405, "Use GET.");
     if (file) answer(response, 200, file[1], file[0]);
     else if (image) answer(response, 200, "image/jpeg", image);
     else if (path === "session") json(response, 200, app.session);
+    else if (path === "edges") answer(response, 200, "application/octet-stream", app.edges);
     else listen(response);
   }
 
@@ -165,6 +189,7 @@ export async function startEditorServer(app: EditorApp): Promise<EditorServer> {
 
   return {
     url: `http://${host}${root}`,
+    openingUrl: `http://${host}${opening}`,
     update() {
       for (const page of pages) page.write(stateEvent());
     },

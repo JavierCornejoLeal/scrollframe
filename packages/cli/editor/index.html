@@ -31,6 +31,7 @@
       <p class="hint">Choose a screen, then drag its frame or use the arrow keys.</p>
     </div>
   </div>
+  <div class="right">
   <fieldset class="results" aria-label="What each screen shows">
     <button type="button" class="result mobile" data-screen="mobile">
       <span><i class="dot"></i>Phone</span><small hidden>Uses the whole video</small>
@@ -41,6 +42,17 @@
       <canvas aria-hidden="true"></canvas>
     </button>
   </fieldset>
+  <fieldset class="tools" id="tools">
+    <div class="move">
+      <label class="check"><input type="checkbox" id="move"><span>Move while scrolling</span></label>
+      <fieldset class="ends" id="ends" aria-label="Position to adjust" hidden>
+        <button type="button" id="start">Start</button><button type="button" id="end">End</button>
+      </fieldset>
+    </div>
+    <label class="zoom" id="zoomer"><span>Zoom out <b id="zoomed"></b></span><input type="range" id="zoom" min="0" step="1"></label>
+    <p class="hint" id="nozoom" hidden>No zoom out here, it would show at the edges<span id="instead">: try Move while scrolling</span>.</p>
+  </fieldset>
+  </div>
 </main>
 <footer id="footer" hidden>
   <label class="check">

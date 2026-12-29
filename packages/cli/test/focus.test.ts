@@ -33,7 +33,7 @@ async function cli(argv: string[], deps: Partial<RunDeps> = {}) {
 const WIDTHS_ERROR =
   "--focus cannot be used with --widths: those sizes are not cropped, so there is nothing to move. Leave out --widths to get crops for phones and tablets.";
 const invalid = (value: string) =>
-  `--focus must be a percentage of the width from 0% to 100%, or left, center or right; two values are phone,tablet. For example: --focus 70% or --focus 70%,60% (got "${value}").`;
+  `--focus must be a percentage of the width from 0% to 100%, or left, center or right; two values are phone,tablet, and a range moves while scrolling. For example: --focus 70%, --focus 70%,60% or --focus 26%-74% (got "${value}").`;
 
 describe("cropLeft", () => {
   it("50% is the centred crop of always, for even and odd widths", () => {

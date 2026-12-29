@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { rename, rm } from "node:fs/promises";
 import { request as httpRequest, type ClientRequest, type OutgoingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { openBrowser, openCommand } from "../src/browser.js";
-import { cropBox } from "../src/crop-video.js";
+import { cropBox, cropVideos } from "../src/crop-video.js";
 import { HELP, generateSequence, parseCliArgs, resolveFfmpeg, runCli, type GenerateOptions, type RunDeps } from "../src/index.js";
 
 const ffmpeg = resolveFfmpeg();
@@ -34,7 +35,7 @@ interface Session {
   videos: string[];
   images: number;
   ratio: number;
-  screens: Record<"mobile" | "tablet", { half: number; focus: number; suggested: number } | null>;
+  screens: Record<"mobile" | "tablet", { half: number; suggested: number; focus: number; move: boolean; end: number; zoom: number } | null>;
 }
 interface State {
   busy: boolean;
@@ -73,9 +74,17 @@ const post = (url: string, body: unknown, headers: OutgoingHttpHeaders = {}) =>
 /** What the page sends. */
 const asking = (ask: Ask = {}) => {
   const { mobile, tablet } = ask.focus ?? { mobile: 50, tablet: 50 };
-  return { mobile: { focus: mobile }, tablet: { focus: tablet }, videos: ask.videos ?? false, replace: ask.replace ?? false };
+  const still = { move: false, end: 50, zoom: 0 };
+  return {
+    mobile: { focus: mobile, ...still, ...ask.mobile },
+    tablet: { focus: tablet, ...still, ...ask.tablet },
+    videos: ask.videos ?? false,
+    replace: ask.replace ?? false,
+  };
 };
 interface Ask {
+  mobile?: { move?: boolean; end?: number; zoom?: number };
+  tablet?: { move?: boolean; end?: number; zoom?: number };
   focus?: { mobile: number; tablet: number };
   videos?: boolean;
   replace?: boolean;
@@ -256,7 +265,7 @@ describe("the crop of a video", () => {
     ["narrower than the crop asked", 100, 180, 108, 180],
   ])("always fits in the frame, with even sides: %s", (_name, width, height, shapeWidth, shapeHeight) => {
     for (const focus of [0, 12.5, 50, 100]) {
-      const box = cropBox({ width, height }, { shape: { width: shapeWidth, height: shapeHeight }, focus });
+      const box = cropBox({ width, height }, { width: shapeWidth, height: shapeHeight }, focus);
       expect([box.width % 2, box.height % 2, box.left >= 0, box.left + box.width <= width, box.height <= height && box.height >= height - 1]).toEqual([0, 0, true, true, true]);
     }
   });
@@ -277,18 +286,31 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
 
   describe("starting", () => {
     it("only prints the address without a terminal; in one it also opens the browser, which may fail", async () => {
-      const openBrowser = vi.fn(async () => {
+      const openBrowser = vi.fn(async (_url: string) => {
         throw new Error("no browser");
       });
       const quiet = await edit([video, "-o", at("never")], { openBrowser });
       expect(openBrowser).not.toHaveBeenCalled();
       expect(await quiet.end()).toBe(1);
       const cli = await edit([video, "-o", at("never")], { openBrowser, interactive: true });
-      expect(openBrowser.mock.calls).toEqual([[cli.url]]);
+      expect(openBrowser).toHaveBeenCalledTimes(1);
       expect(await cli.end()).toBe(1);
       expect(cli.out.stderr).toBe("");
       expect(cli.out.stdout).toMatch(/Nothing was changed\.\n$/);
       expect(existsSync(at("never"))).toBe(false);
+    });
+
+    it("what opens the browser, which others on this computer can see, only works once", async () => {
+      const openBrowser = vi.fn(async (_url: string) => {});
+      const cli = await edit([video, "-o", at("never")], { openBrowser, interactive: true });
+      const opened = openBrowser.mock.calls[0]![0];
+      const secret = new URL(cli.url).pathname.split("/")[1]!;
+      expect([opened.startsWith(new URL(cli.url).origin), opened.includes(secret)]).toEqual([true, false]);
+      const first = await send(opened);
+      expect([first.status, first.headers.location]).toEqual([302, new URL(cli.url).pathname]);
+      expect((await send(opened)).status).toBe(404);
+      for (let time = 0; time < 2; time++) expect((await send(cli.url)).status).toBe(200); // a reload, a second tab
+      await cli.end();
     });
 
     it("a video that needs no crop gets the ordinary command and no server", async () => {
@@ -311,8 +333,14 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
         videos: ["clip-phone.mp4", "clip-tablet.mp4"],
         images: 10,
         ratio: 640 / 360,
-        screens: { mobile: { half: (216 / 640) * 50, focus: 50, suggested: 50 }, tablet: { half: (288 / 640) * 50, focus: 50, suggested: 50 } },
+        frame: { width: 640, height: 360 },
+        screens: {
+          mobile: { shape: { width: 216, height: 360 }, half: (216 / 640) * 50, suggested: 50, focus: 50, move: false, end: 50, zoom: 0 },
+          tablet: { shape: { width: 288, height: 360 }, half: (288 / 640) * 50, suggested: 50, focus: 50, move: false, end: 50, zoom: 0 },
+        },
       });
+      const edges = await send(`${cli.url}edges`);
+      expect([edges.status, edges.headers["content-type"], edges.body.length]).toEqual([200, "application/octet-stream", 10 * 4 * 640 * 2]);
       for (const index of [0, 9]) {
         const image = await send(`${cli.url}frames/${index}.jpg`);
         expect([image.status, image.headers["content-type"]]).toEqual([200, "image/jpeg"]);
@@ -373,6 +401,20 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       const argv = command.replace("npx @scrollframe/cli ", "").match(/"[^"]*"|\S+/g)!.map((arg) => arg.replaceAll('"', ""));
       const { code } = { code: await runCli(argv, { stdout: { write: () => {} }, stderr: { write: () => {} } }, { cwd, interactive: false }) };
       expect([code, files(join(cwd, "out"))]).toEqual([0, made]);
+    });
+
+    it("quotes names with letters of any language, and nothing a shell could read", async () => {
+      const generate: RunDeps["generate"] = async () => ({ manifestPath: "m", bytesBySet: {}, manifest: { frameCount: 2 } as never });
+      const printed = async (name: string) => {
+        let stdout = "";
+        const io = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: () => {} } };
+        await runCli([name], io, { cwd: scratch, interactive: true, ask: async () => "n", generate });
+        return /npx @scrollframe\/cli (.*) --force/.exec(stdout)?.[1];
+      };
+      for (const name of ["vídeo.mp4", "vi\u0301deo.mp4", "動画 1.mp4", "फ़िल्म٣.mp4"]) expect(await printed(name)).toBe(`"${name}"`);
+      for (const name of ["ví$x.mp4", "ví`x.mp4", 'ví"x.mp4', "ví%x.mp4", "ví!x.mp4", "ví;x.mp4", "ví“x.mp4", "ví’x.mp4", "ví\nx.mp4", "ví\u202ex.mp4", "ví–x.mp4"]) {
+        expect([name, await printed(name)]).toEqual([name, undefined]);
+      }
     });
 
     it("is left out when it cannot be quoted", async () => {
@@ -459,17 +501,141 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
         "{", "null", "[]", {},
         { ...good, out: "/etc" },
         { ...good, videos: "yes" },
-        { ...good, mobile: { focus: "50" } },
-        { ...good, mobile: { focus: 101 } },
-        { ...good, mobile: { focus: -1 } },
+        { ...good, mobile: { ...good.mobile, focus: "50" } },
+        { ...good, mobile: { ...good.mobile, focus: 101 } },
+        { ...good, mobile: { ...good.mobile, focus: -1 } },
         { ...good, mobile: {} },
+        { ...good, mobile: { focus: 50 } },
+        ...[{ move: 1 }, { end: 101 }, { end: "74" }, { end: null }, { zoom: -1 }, { zoom: 31 }, { zoom: "10" }, { zoom: true }, { limit: 30 }].map((part) => ({
+          ...good,
+          mobile: { ...good.mobile, ...part },
+        })),
         { ...good, tablet: 50 },
-        { ...good, tablet: { focus: 50, path: "x" } },
-        { mobile: { focus: 50 }, videos: false, replace: false },
+        { ...good, tablet: { ...good.tablet, path: "x" } },
+        { mobile: good.mobile, videos: false, replace: false },
       ]) {
         expect([bad, (await post(cli.url, bad)).status]).toEqual([bad, 400]);
       }
       expect(existsSync(at("told"))).toBe(false);
+      expect(await cli.end()).toBe(1);
+    });
+  });
+
+  describe("moving and zooming out", () => {
+    beforeAll(() => {
+      // Plain above and stripes below: only the top can be continued.
+      ff("-f", "lavfi", "-i", "color=black:size=640x360:rate=10:duration=1,format=yuv420p,geq=lum='if(lt(Y,180),16+X/4,if(mod(floor(Y/4),2),60,200))':cb=128:cr=128", at("sky.mp4"));
+    }, 60_000);
+
+    it("the server applies the limit itself, and the printed command gives the same frames and says nothing was lowered", async () => {
+      const cli = await edit([at("sky.mp4"), "-o", at("zoomed"), "-b", "/s", "-f", "6"]);
+      const ask = { focus: { mobile: 26, tablet: 40 }, mobile: { move: true, end: 74, zoom: 30 }, tablet: { zoom: 5 } };
+      expect(await cli.generate(ask)).toMatch(/^Done/);
+      expect(await cli.end()).toBe(0);
+      const command = /The same frames from the terminal:\n {2}npx @scrollframe\/cli (.*)\n/.exec(cli.out.stdout)![1]!;
+      expect(command).toBe(`${at("sky.mp4")} --force --focus "26-74,40" --zoom-out 15,5 --frames 6 -o ${at("zoomed")} --base-url /s`);
+      const made = files(at("zoomed"));
+      let stdout = "";
+      const again = [at("sky.mp4"), "--force", "--focus", "26-74,40", "--zoom-out", "15,5", "--frames", "6", "-o", at("zoomed-again"), "--base-url", "/s"];
+      expect(await runCli(again, { stdout: { write: (text) => (stdout += text) }, stderr: { write: () => {} } }, { cwd: scratch, interactive: false })).toBe(0);
+      expect(files(at("zoomed-again"))).toEqual(made);
+      expect(stdout).not.toMatch(/--zoom-out is/);
+    });
+
+    it("starts from the options, and ignores where a frame that does not move would end", async () => {
+      const cli = await edit([at("sky.mp4"), "--focus", "26%-74%,50%", "--zoom-out", "10%,0", "-o", at("started"), "-f", "4"]);
+      const { mobile, tablet } = (await cli.session()).screens;
+      expect(mobile).toMatchObject({ focus: 26, move: true, end: 74, zoom: 10 });
+      expect(tablet).toMatchObject({ focus: 50, move: false, end: 50, zoom: 0 });
+      expect(await cli.generate({ focus: { mobile: 30, tablet: 30 }, mobile: { end: 90 }, tablet: { end: 90 } })).toMatch(/^Done/);
+      await cli.end();
+      expect(cli.out.stdout).toContain(" --focus 30 --frames ");
+    });
+  });
+
+  describe("a video inside what would be replaced", () => {
+    const inside = (name: string) => {
+      mkdirSync(at(name, "desktop"), { recursive: true });
+      cpSync(video, at(name, "desktop/clip.mp4"));
+      return at(name, "desktop/clip.mp4");
+    };
+    const refusal = (file: string, dir: string) =>
+      `The video ${file} is inside ${dir}, a folder that the new frames replace, so it would be deleted. Move the video or choose another folder with -o.`;
+
+    it("the editor says it when it starts", async () => {
+      const file = inside("inside");
+      for (const more of [[], ["--force"]]) {
+        const { out, done, url } = await launch(["edit", file, "-o", at("inside"), ...more]);
+        expect([await done, url, out.stderr]).toEqual([2, undefined, `${refusal(file, at("inside/desktop"))}\nNothing was changed.\n`]);
+      }
+      expect(readFileSync(file)).toEqual(readFileSync(video));
+    });
+
+    it("the frames are refused if it got there later", async () => {
+      const cli = await edit([video, "-o", at("later"), "-f", "4"]);
+      await cli.generate();
+      rmSync(at("later/mobile"), { recursive: true });
+      mkdirSync(at("later/mobile"));
+      await cli.end();
+      cpSync(video, at("later/mobile/clip.mp4"));
+      const argv = [at("later/mobile/clip.mp4"), "-o", at("later"), "-f", "4", "--force"];
+      await expect(generateSequence(parseCliArgs(argv) as GenerateOptions)).rejects.toThrow(refusal(at("later/mobile/clip.mp4"), at("later/mobile")));
+      expect(readdirSync(at("later")).sort()).toEqual(["desktop", "desktop-light", "manifest.json", "mobile", "tablet"]);
+    });
+
+    posixIt("the ordinary command too, for each video, whatever the path is written like", async () => {
+      const file = inside("ordinary");
+      symlinkSync(at("ordinary"), at("ordinary-link"));
+      const quiet = { stdout: { write: () => {} }, stderr: { write: (text: string) => (stderr += text) } };
+      let stderr = "";
+      const deps = { cwd: scratch, interactive: false };
+      const via = at("ordinary-link/desktop/clip.mp4");
+      for (const argv of [[file], [via], [video, "--mobile", via], [video, "--tablet", file]]) {
+        stderr = "";
+        expect(await runCli([...argv, "-o", at("ordinary"), "--force", "-f", "4"], quiet, deps)).toBe(2);
+        expect(stderr).toBe(`${refusal(argv.at(-1)!, at("ordinary/desktop"))}\n`);
+      }
+      if (process.platform === "darwin") {
+        stderr = "";
+        expect(await runCli([at("ordinary/DESKTOP/clip.mp4"), "-o", at("ordinary"), "--force"], quiet, deps)).toBe(2);
+        expect(stderr).toContain("so it would be deleted");
+      }
+      expect(readFileSync(file)).toEqual(readFileSync(video));
+      expect(readdirSync(at("ordinary"))).toEqual(["desktop"]);
+    });
+
+    it("next to those folders it is safe", async () => {
+      mkdirSync(at("beside/desktop-old"), { recursive: true });
+      cpSync(video, at("beside/desktop-old/clip.mp4"));
+      const cli = await edit([at("beside/desktop-old/clip.mp4"), "-o", at("beside"), "-f", "4"]);
+      expect(await cli.generate()).toMatch(/^Done/);
+      expect(await cli.generate()).toMatch(/^Done/);
+      await cli.end();
+      expect(existsSync(at("beside/desktop-old/clip.mp4"))).toBe(true);
+    });
+  });
+
+  describe("a failed run", () => {
+    it("removes the folders it made, if empty, and no others", async () => {
+      ff("-f", "lavfi", "-i", "color=red:size=64x64:rate=10:duration=1", at("fine.mp4"));
+      const failing = (out: string) => {
+        const options = parseCliArgs([at("fine.mp4"), "-o", out, "-f", "4"]) as GenerateOptions;
+        return expect(generateSequence(options, () => {}, () => {
+          throw new Error("no more");
+        })).rejects.toThrow("no more");
+      };
+      mkdirSync(at("kept/empty"), { recursive: true });
+      await failing(at("kept/new/deep"));
+      expect(readdirSync(at("kept"))).toEqual(["empty"]);
+      await failing(at("kept/empty"));
+      expect(readdirSync(at("kept"))).toEqual(["empty"]);
+    });
+
+    it("a missing video is told as a full sentence", async () => {
+      cpSync(video, at("gone.mp4"));
+      const cli = await edit([at("gone.mp4"), "-o", at("told"), "-f", "4"]);
+      rmSync(at("gone.mp4"));
+      expect(await cli.generate()).toBe(`The frames could not be made: Video not found: ${at("gone.mp4")}. You can try again.`);
       expect(await cli.end()).toBe(1);
     });
   });
@@ -499,8 +665,7 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       const cli = await edit([video, "-o", out, "-f", "5"]);
       expect(await cli.generate()).toEqual({ exists: [`${out}/`] });
       expect(files(out)).toEqual(before);
-      await until(() => !cli.page.last.busy);
-      expect(cli.page.last.message).toBe("");
+      expect(cli.page.states).toEqual([{ busy: false, doing: "", message: "" }]); // the reply is all there is to say
       await cli.generate({ replace: true });
       expect(JSON.parse(readFileSync(manifest, "utf8"))).toMatchObject({ frameCount: 5, blockOverscroll: true });
       const replaced = files(out);
@@ -511,6 +676,14 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       const forced = await edit([video, "-o", out, "-f", "4", "--force"]);
       expect(await forced.generate()).toMatch(/^Done/);
       await forced.end();
+    });
+
+    it("a second page is refused while the first request is still being checked", async () => {
+      const cli = await edit([video, "-o", at("race"), "-f", "4"]);
+      const replies = await Promise.all([post(cli.url, asking()), post(cli.url, asking())]);
+      expect(replies.map((reply) => reply.status).sort()).toEqual([202, 409]);
+      await until(() => cli.page.last.message.startsWith("Done"));
+      await cli.end();
     });
 
     it("one generation at a time, seen by every page", async () => {
@@ -630,6 +803,45 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       expect(readFileSync(input)).toEqual(readFileSync(video));
     });
 
+    it("a file that appears meanwhile is not replaced, and neither video is written", async () => {
+      const input = folder("appears");
+      const generate: RunDeps["generate"] = async (options, log, progress) => {
+        const made = await generateSequence(options, log, progress);
+        writeFileSync(at("appears/clip-tablet.mp4"), "mine");
+        return made;
+      };
+      const cli = await edit([input, "-o", at("appears-out"), "-f", "4"], { generate });
+      expect(await cli.generate({ videos: true, replace: true })).toBe(
+        `The frames are in ${at("appears-out")}/. The videos could not be made: clip-tablet.mp4 appeared meanwhile and was left as it was. You can try again.`,
+      );
+      expect(readdirSync(at("appears")).sort()).toEqual(["clip-tablet.mp4", "clip.mp4"]);
+      expect(readFileSync(at("appears/clip-tablet.mp4"), "utf8")).toBe("mine");
+      await cli.end();
+    });
+
+    it("when the second video cannot be moved into place, both stay as they were", async () => {
+      const input = folder("half");
+      writeFileSync(at("half/clip-phone.mp4"), "old phone");
+      writeFileSync(at("half/clip-tablet.mp4"), "old tablet");
+      const crop = { shape: { width: 216, height: 360 }, focus: [50, 50] as const, zoom: 0, gaps: { top: 0, bottom: 0 } };
+      const work = cropVideos({
+        ffmpeg, input, duration: 1, frames: 4,
+        crops: [{ screen: "mobile", ...crop }, { screen: "tablet", ...crop }],
+        replace: new Set([at("half/clip-phone.mp4"), at("half/clip-tablet.mp4")]),
+        started: () => {}, check: () => {}, progress: () => {},
+        fs: {
+          rm,
+          rename: async (from, to) => {
+            if (String(from).includes(".scrollframe-new-") && String(to).endsWith("clip-tablet.mp4")) throw new Error("EBUSY: locked");
+            return rename(from, to);
+          },
+        },
+      });
+      await expect(work).rejects.toThrow("EBUSY: locked");
+      expect(readdirSync(at("half")).sort()).toEqual(["clip-phone.mp4", "clip-tablet.mp4", "clip.mp4"]);
+      expect([readFileSync(at("half/clip-phone.mp4"), "utf8"), readFileSync(at("half/clip-tablet.mp4"), "utf8")]).toEqual(["old phone", "old tablet"]);
+    });
+
     posixIt("never writes over the input, even through a link", async () => {
       mkdirSync(at("linked"));
       cpSync(video, at("linked/clip-phone.mp4"));
@@ -638,6 +850,46 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       expect(await cli.generate({ videos: true, replace: true })).toEqual({ error: "clip-phone.mp4 is the video being edited, so it cannot be replaced." });
       await cli.end();
       expect(readFileSync(at("linked/clip-phone.mp4"))).toEqual(readFileSync(video));
+    });
+
+    it.runIf(process.platform === "darwin")("never writes over the input, not even through a link written in another case", async () => {
+      mkdirSync(at("cased"));
+      cpSync(video, at("cased/clip-phone.mp4"));
+      symlinkSync("CLIP-PHONE.mp4", at("cased/clip.mp4"));
+      const cli = await edit([at("cased/clip.mp4"), "-o", at("none"), "-f", "4", "--force"]);
+      expect(await cli.generate({ videos: true })).toEqual({ error: "clip-phone.mp4 is the video being edited, so it cannot be replaced." });
+      await cli.end();
+      expect(readFileSync(at("cased/clip-phone.mp4"))).toEqual(readFileSync(video));
+    });
+
+    posixIt("a broken link is something that is already there", async () => {
+      const input = folder("dangling");
+      symlinkSync("nowhere.mp4", at("dangling/clip-tablet.mp4"));
+      const cli = await edit([input, "-o", at("dangling-out"), "-f", "4"]);
+      expect(await cli.generate({ videos: true })).toEqual({ exists: ["clip-tablet.mp4"] });
+      expect(await cli.generate({ videos: true, replace: true })).toMatch(/^Done/);
+      await cli.end();
+      expect(readdirSync(at("dangling")).sort()).toEqual(["clip-phone.mp4", "clip-tablet.mp4", "clip.mp4"]);
+      expect(about(at("dangling/clip-tablet.mp4"))).toContain("288x360");
+    });
+
+    it("non-square pixels: the video looks like the page and the frames", async () => {
+      ff("-i", video, "-vf", "setsar=4/3", at("wide-pixels.mp4"));
+      const cli = await edit([folder("pixels", at("wide-pixels.mp4")), "-o", at("none"), "-f", "4", "--force"]);
+      expect(await cli.generate({ videos: true, tablet: { move: true, end: 60 } })).toMatch(/^Done/);
+      await cli.end();
+      expect(about(at("pixels/clip-phone.mp4"))).toMatch(/216x360 \[SAR 1:1 DAR 3:5\]/);
+      expect(about(at("pixels/clip-tablet.mp4"))).toMatch(/288x360 \[SAR 1:1 DAR 4:5\]/);
+    });
+
+    it("the closing words count the videos too", async () => {
+      const cwd = at("closing");
+      mkdirSync(cwd);
+      writeFileSync(join(cwd, "index.html"), "<!doctype html><html><body></body></html>");
+      const cli = await edit([folder("closing/videos"), "-o", at("closing/out"), "-f", "4"], { cwd });
+      expect(await cli.generate({ videos: true })).toMatch(/^Done/);
+      expect(await cli.end()).toBe(0);
+      expect(cli.out.stdout).toMatch(/Not set up: only the frames and the videos were generated\.\n$/);
     });
 
     it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a folder that cannot be written is told before making anything", async () => {
@@ -715,7 +967,7 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       expect(await cli.done).toBe(1);
       await new Promise((resolve) => setImmediate(resolve)); // the raised one
       expect(kill.mock.calls).toEqual([[process.pid, "SIGINT"]]);
-      expect(readdirSync(at("cut"))).toEqual([]);
+      expect(existsSync(at("cut"))).toBe(false); // this run made the folder
       expect(readdirSync(scratch).filter((name) => name.startsWith("long"))).toEqual(["long.mp4"]);
       expect(cli.out.stderr).toBe("");
       expect(cli.out.stdout).toMatch(/Nothing was changed\.\n$/);
@@ -729,7 +981,7 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       const cli = await edit([video, "-o", at("early")], { generate });
       await post(cli.url, asking());
       expect(await cli.done).toBe(1);
-      expect(readdirSync(at("early"))).toEqual([]);
+      expect(existsSync(at("early"))).toBe(false);
     });
 
     it("Ctrl+C while making a video leaves nothing", async () => {
@@ -745,6 +997,20 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       await until(() => cli.page.text.includes("event: end"));
     });
 
+    it("the same Ctrl+C twice, as npx passes it, still cleans up", async () => {
+      const kill = echo();
+      const cli = await edit([at("long.mp4"), "-o", at("twice")]);
+      await post(cli.url, asking());
+      await until(() => /^frame [1-9]/.test(cli.page.last.doing));
+      ctrlC();
+      ctrlC();
+      expect(await cli.done).toBe(1);
+      await new Promise((resolve) => setImmediate(resolve)); // the one generateSequence raises
+      expect(kill).toHaveBeenCalledTimes(1);
+      expect(existsSync(at("twice"))).toBe(false);
+      expect(cli.out.stdout).toMatch(/Nothing was changed\.\n$/);
+    });
+
     it("a second Ctrl+C does not wait", async () => {
       const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
       let release = () => {};
@@ -753,6 +1019,7 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       await post(cli.url, asking());
       ctrlC();
       expect(kill).not.toHaveBeenCalled();
+      await new Promise((resolve) => setTimeout(resolve, 1100)); // sooner, it could be the same one
       ctrlC();
       expect(kill.mock.calls).toEqual([[process.pid, "SIGINT"]]);
       release();

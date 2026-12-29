@@ -22,8 +22,26 @@ npx @scrollframe/cli hero.mp4 --focus 70%,60%
 ```
 
 - To find the percentage, pause the video and look at how far across the frame the subject is: halfway is `50%`, three quarters of the way to the right is `75%`.
-- The crops, their light sets and their posters are centred on that point, moved just enough to stay inside the video. Their size does not change, and one position serves the whole video.
+- The crops, their light sets and their posters are centred on that point, moved just enough to stay inside the video. Their size does not change.
 - Desktop frames and videos given with `--mobile` or `--tablet` are used whole and ignore it. It cannot be combined with `--widths`, whose sizes are not cropped.
+
+If one position does not fit the whole video, let the crop move. Use it when the subject crosses the picture, or when the scene is wide and everything in it matters:
+
+```bash
+npx @scrollframe/cli hero.mp4 --focus 26%-74%
+npx @scrollframe/cli hero.mp4 --focus 26%-74%,50%
+```
+
+- It goes from the first position to the second along the frames. Nothing is made up: it is always the real picture.
+
+If the crop is only a little too tight, `--zoom-out` shows more of the width and continues the picture above or below. It is for videos that end in something plain, such as sky or a wall:
+
+```bash
+npx @scrollframe/cli hero.mp4 --zoom-out 15%
+```
+
+- The CLI looks at the video first and never goes past what looks right in it: it lowers the value, or leaves it out, and says so.
+- It takes one value or `phone,tablet`, up to 30%, and like `--focus` it only applies to the crops of the first video.
 
 Or choose it on the video. `edit` opens a page on your computer with what a phone and a tablet will show:
 
@@ -32,9 +50,10 @@ npx @scrollframe/cli edit hero.mp4
 ```
 
 - Drag the frame of each screen, or move it with the arrow keys. It starts where it finds most detail; that is only a suggestion, so check it.
-- **Generate** writes the frames into your project, the same ones `--focus` gives, and the terminal prints that command. It can also save the cropped videos, `hero-phone.mp4` and `hero-tablet.mp4`, next to yours.
+- **Move while scrolling** gives the frame a Start and an End, and **Zoom out** goes as far as looks right for that place. Both are off until you use them.
+- **Generate** writes the frames into your project, the same ones `--focus` and `--zoom-out` give, and the terminal prints that command. It can also save the cropped videos, `hero-phone.mp4` and `hero-tablet.mp4`, next to yours.
 - It asks before replacing anything, does not set up the project, and nothing leaves your computer. Close the page or press Ctrl+C to finish.
-- It takes `--focus` (to start there), `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`.
+- It takes `--focus` and `--zoom-out` (to start there), `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`.
 
 If you also have the scene filmed or edited for other screens, give each its own video. Both flags are optional:
 

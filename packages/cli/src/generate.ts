@@ -1,22 +1,26 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { parseManifest, type FrameSet } from "@scrollframe/core";
 import sharp from "sharp";
+import { viewAt, zoomLimit, type Edges, type Framing } from "../editor/framing.js";
+import { PREVIEW_IMAGES, edgesScale, edgesSize, joinEdges, measureEdges } from "./edges.js";
+import { fillGaps } from "./fill.js";
 import {
   FOCUS_WITH_WIDTHS,
   SCREENS,
   SCREENS_WITH_WIDTHS,
   UsageError,
+  ZOOM_WITH_WIDTHS,
   availableFrames,
   buildManifest,
-  cropLeft,
   framesFor,
   parseDuration,
   parseFrameRate,
+  pathOf,
   planOutputSets,
   samplingFps,
   scrollLengthFor,
@@ -112,6 +116,35 @@ export async function findSequence(out: string): Promise<string[]> {
   return entries.filter((entry) => OWNED_ENTRIES.includes(entry) || (sequence && OWNED_WITH_MANIFEST.includes(entry)));
 }
 
+/** Refuses to replace a folder of `out` that has one of the videos inside: it would be deleted with the old frames. */
+export async function checkOutside(out: string, videos: string[]): Promise<void> {
+  // An output that cannot be read is told where it is about to be replaced.
+  for (const entry of await findSequence(out).catch(() => [])) {
+    const replaced = join(out, entry);
+    // Real paths, as the system writes them: neither links nor case can hide it.
+    const folder = await realpath(replaced).catch(() => null);
+    if (folder === null) continue; // a broken link has nothing inside
+    for (const video of videos) {
+      if (!(await realpath(video)).startsWith(folder + sep)) continue;
+      throw new UsageError(
+        `The video ${video} is inside ${replaced}, a folder that the new frames replace, so it would be deleted. Move the video or choose another folder with -o.`,
+      );
+    }
+  }
+}
+
+/** Removes the folders this run made for the output, from `out` up to `first`, as long as they are empty. */
+async function removeEmpty(out: string, first: string): Promise<void> {
+  const top = resolve(first);
+  for (let folder = resolve(out); folder.startsWith(top); folder = dirname(folder)) {
+    try {
+      await rmdir(folder); // fails on a folder with something in it
+    } catch {
+      return;
+    }
+  }
+}
+
 /** The same, refusing to replace a sequence without --force. */
 async function checkOutput(out: string, force: boolean): Promise<string[]> {
   const owned = await findSequence(out);
@@ -147,6 +180,7 @@ export async function swapIntoPlace(
   staging: string,
   previous: string[],
   fs: SwapFs = { rename, rm },
+  what: "sequence" | "videos" = "sequence",
 ): Promise<void> {
   const backup = await mkdtemp(join(out, ".scrollframe-old-"));
   const movedAside: string[] = [];
@@ -178,7 +212,7 @@ export async function swapIntoPlace(
     }
     if (!restored) {
       throw new Error(
-        `Could not replace the sequence (${(error as Error).message}). The previous sequence is kept in ${backup}.`,
+        `Could not replace the ${what} (${(error as Error).message}). The previous ${what} ${what === "videos" ? "are" : "is"} kept in ${backup}.`,
       );
     }
     await rm(backup, { recursive: true, force: true });
@@ -192,9 +226,8 @@ interface Encoding extends Size {
   name: string;
   dir: string;
   quality: number;
-  crop: FrameSet | null;
-  /** Where across the frame the crop is centred, 0-100. */
-  focus: number;
+  /** The part of the frame it shows, or null for all of it. */
+  crop: (Framing & { screen: Screen }) | null;
   /** The video it is made from, and its real path. */
   file: string;
   path: string;
@@ -466,10 +499,86 @@ export async function probeVideo(
   return { ffmpeg, duration, rate: parseFrameRate(probe.stderr) };
 }
 
+type Zooms = Partial<Record<Screen, Pick<Framing, "zoom" | "gaps">>>;
+
+/**
+ * How much each crop can really be zoomed out in this video, never more than looks right: looks at the
+ * main video before anything is written, unless `measured` already has what is needed. Says what it lowered.
+ */
+async function limitZooms(
+  options: GenerateOptions,
+  main: { ffmpeg: string; duration: number; rate: number | null },
+  measured: Edges | undefined,
+  log: Log,
+): Promise<Zooms> {
+  const asked = SCREENS.filter((screen) => options[screen] === undefined && (options.zoomOut?.[screen] ?? 0) > 0);
+  const zooms: Zooms = {};
+  if (asked.length === 0) return zooms;
+  const { ffmpeg, duration, rate } = main;
+  let child: ChildProcess | null = null;
+  const interruption = watchInterrupts(() => child);
+  const started = (process: ChildProcess) => {
+    child = process;
+    if (interruption.signal) process.kill();
+  };
+  const check = () => {
+    if (interruption.signal) throw interrupted(interruption.signal);
+  };
+  try {
+    const frame = await decode(ffmpeg, options.input, started, ["-vf", ADAPTIVE_SCALE, "-frames:v", "1"]);
+    check();
+    if (!frame) throw new UsageError(`Could not read the video: ${options.input}`);
+    const { sets } = planOutputSets(options, frame.width, frame.height);
+    const crops = asked.flatMap((screen) => {
+      const set = sets.find(({ name, maxAspectRatio }) => name === screen && maxAspectRatio !== undefined);
+      return set ? [{ screen, set }] : [];
+    });
+    if (crops.length === 0) return zooms;
+    let edges = measured;
+    if (!edges) {
+      log("Checking how far this video can be zoomed out...");
+      const amount = Math.min(PREVIEW_IMAGES, availableFrames(duration, rate));
+      const size = edgesSize(frame);
+      const { child: ffmpegChild, frames, ended } = extractFrames(ffmpeg, options.input, `fps=${samplingFps(amount, duration)},${edgesScale(size)}`, amount);
+      started(ffmpegChild);
+      const images: Uint16Array[] = [];
+      for await (const { data } of frames) images.push(measureEdges(data, size));
+      const { code, stderr } = await ended;
+      check();
+      if (code !== 0) throw new Error(`ffmpeg failed:\n${stderr}`);
+      edges = joinEdges(images, size.width);
+    }
+    for (const { screen, set } of crops) {
+      const wanted = options.zoomOut![screen];
+      const { limit, gaps } = zoomLimit(edges, frame, set, pathOf(options.focus?.[screen]));
+      zooms[screen] = { zoom: Math.min(wanted, limit), gaps };
+      const devices = screen === "mobile" ? "phones" : "tablets";
+      if (limit === 0) log(`Without --zoom-out on ${devices}: it would not look right in this video.`);
+      else if (limit < wanted) log(`--zoom-out is ${limit}% on ${devices} instead of ${wanted}%: more would not look right in this video.`);
+    }
+    return zooms;
+  } finally {
+    interruption.stop();
+    if (interruption.signal) process.kill(process.pid, interruption.signal);
+  }
+}
+
+/** Each frame with whether it is the last one, which is only known once there are no more. */
+async function* withLast(frames: AsyncIterable<RawFrame>): AsyncGenerator<{ frame: RawFrame; last: boolean }> {
+  let held: RawFrame | null = null;
+  for await (const frame of frames) {
+    if (held) yield { frame: held, last: false };
+    held = frame;
+  }
+  if (held) yield { frame: held, last: true };
+}
+
+/** `measured` is what `--zoom-out` is limited by, when the caller has already looked at the video. */
 export async function generateSequence(
   options: GenerateOptions,
   log: Log = () => {},
   onProgress: Progress = () => {},
+  measured?: Edges,
 ): Promise<GenerateResult> {
   if (!existsSync(options.input)) throw new UsageError(`Video not found: ${options.input}`);
   const adaptive = options.auto?.sets === true;
@@ -486,6 +595,8 @@ export async function generateSequence(
     else sources.push({ file, path, screens: [screen] });
   }
   if (options.focus && !adaptive) throw new UsageError(FOCUS_WITH_WIDTHS);
+  if (options.zoomOut && !adaptive) throw new UsageError(ZOOM_WITH_WIDTHS);
+  await checkOutside(options.out, [options.input, ...sources.map((source) => source.file)]);
   const { ffmpeg, duration, rate } = await probeVideo(options.input, options.ffmpeg);
 
   // Asking for more frames than the source has only duplicates frames (more bytes, no smoother motion).
@@ -515,7 +626,8 @@ export async function generateSequence(
   const { frames, filter } = sampling;
   const own: Partial<Record<Screen, Size>> = {};
   for (const [source, decoded] of read) for (const screen of source.screens) own[screen] = decoded;
-  await mkdir(options.out, { recursive: true });
+  const zooms = await limitZooms(options, { ffmpeg, duration, rate }, measured, log);
+  const firstMade = await mkdir(options.out, { recursive: true });
   // Everything is written here first, so a failure never leaves a half-replaced sequence.
   const staging = await mkdtemp(join(options.out, ".scrollframe-new-"));
   let extracting: ChildProcess | null = null;
@@ -527,14 +639,24 @@ export async function generateSequence(
     let lightSets: LightFrameSet[] = [];
     let encodings: Encoding[] = [];
     const bytesBySet: Record<string, number> = {};
-    const encode = async ({ data, width, height }: RawFrame, index: number, into: Encoding[]): Promise<void> => {
+    const encode = async (frame: RawFrame, index: number, last: boolean, into: Encoding[]): Promise<void> => {
+      const { data, width, height } = frame;
+      const widened = new Map<Screen, RawFrame>(); // shared by a set and its light set
       const file = base.pattern.replace("{index}", String(index).padStart(base.padding, "0"));
       // One set after another: the frames themselves are what runs in parallel.
       for (const set of into) {
         let image = sharp(data, { raw: { width, height, channels: 3 } });
         if (set.crop) {
-          const kept = Math.min(width, Math.round((height * set.crop.width) / set.crop.height));
-          image = image.extract({ left: cropLeft(width, kept, set.focus), top: 0, width: kept, height });
+          const { screen } = set.crop;
+          // The last frame is where the movement ends, also when the video gives fewer than planned.
+          const view = viewAt(frame, set.crop, last ? 1 : index / (frames - 1));
+          if (view.above + view.below > 0) {
+            const whole = widened.get(screen) ?? fillGaps(frame, view);
+            widened.set(screen, whole);
+            image = sharp(whole.data, { raw: { width: whole.width, height: whole.height, channels: 3 } });
+          } else {
+            image = image.extract({ left: view.left, top: view.top, width: view.width, height: view.height });
+          }
         }
         const target = join(staging, set.dir, file);
         const info = await image
@@ -573,9 +695,9 @@ export async function generateSequence(
       let failure: unknown;
       let count = 0;
       try {
-        for await (const frame of extracted) {
+        for await (const { frame, last } of withLast(extracted)) {
           if (count === 0) await first?.(frame);
-          const work = encode(frame, count++, into())
+          const work = encode(frame, count++, last, into())
             .then(() => onProgress(++done, total))
             .catch((error: unknown) => {
               failure ??= error;
@@ -604,10 +726,12 @@ export async function generateSequence(
       const encodingOf = (set: { name: string; dir: string; quality: number } & Size, cut: PlannedSet): Encoding => {
         const video = sources.find((source) => source.screens.some((screen) => screen === cut.whole));
         const { file, path } = video ?? { file: options.input, path: mainPath };
-        const crop = cut.maxAspectRatio !== undefined && !cut.whole ? cut : null;
         const screen = SCREENS.find((name) => name === cut.name);
-        const focus = (screen && options.focus?.[screen]) ?? 50;
-        return { ...set, crop, focus, file, path };
+        const crop =
+          screen && cut.maxAspectRatio !== undefined && !cut.whole
+            ? { screen, shape: cut, focus: pathOf(options.focus?.[screen]), zoom: 0, gaps: { top: 0, bottom: 0 }, ...zooms[screen] }
+            : null;
+        return { ...set, crop, file, path };
       };
       encodings = [
         ...planned.sets.map((set) => encodingOf(set, set)),
@@ -635,10 +759,17 @@ export async function generateSequence(
       log(`  ${set.name.padEnd(column)} ${set.width}x${set.height}  ${size} MB${several ? `  from ${set.file}` : ""}`);
     }
     if (lightSets.length > 0) log("  (*-light: used instead of their set only on a slow connection)");
+    const crops = encodings.flatMap(({ name, crop }) => (crop?.screen === name ? [crop] : []));
     if (options.focus) {
-      const crops = encodings.filter((set) => set.crop?.name === set.name);
-      const centres = crops.map((set) => `${set.name} on ${set.focus}%`).join(", ");
+      const centres = crops
+        .map(({ screen, focus: [start, end] }) => (start === end ? `${screen} on ${start}%` : `${screen} from ${start}% to ${end}%`))
+        .join(", ");
       log(centres ? `  (crops centred by --focus: ${centres})` : "  (--focus had nothing to move: no set is a crop)");
+    }
+    if (options.zoomOut) {
+      const zoomed = crops.filter(({ zoom }) => zoom > 0).map(({ screen, zoom }) => `${screen} ${zoom}%`).join(", ");
+      if (zoomed) log(`  (zoomed out by --zoom-out: ${zoomed})`);
+      else if (crops.length === 0) log("  (--zoom-out had nothing to zoom out: no set is a crop)");
     }
     const manifest: GeneratedManifest = {
       ...buildManifest(options, count, sets, lightSets, await previousBlockOverscroll(options.out)),
@@ -655,6 +786,7 @@ export async function generateSequence(
     interruption.stop();
     try {
       await rm(staging, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      if (firstMade) await removeEmpty(options.out, firstMade);
     } finally {
       // Only now, with nothing half-done left: the signal ends the process as it would have.
       if (interruption.signal) process.kill(process.pid, interruption.signal);

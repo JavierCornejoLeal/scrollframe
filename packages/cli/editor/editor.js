@@ -1,10 +1,12 @@
 // @ts-check
 // The page of `scrollframe edit`. It has no build step: this file is served as it is.
 
+import { viewAt, zoomLimit } from "./framing.js";
+
 /**
  * @typedef {"mobile" | "tablet"} ScreenName
- * @typedef {{ half: number, suggested: number, focus: number }} Crop In percent of the video's width.
- * @typedef {{ video: string, folder: string, videos: string[], images: number, ratio: number, screens: Record<ScreenName, Crop | null> }} Session
+ * @typedef {{ shape: import("./framing.js").Size, half: number, suggested: number, focus: number, move: boolean, end: number, zoom: number }} Crop `half` is half of the crop's width and `focus` its centre, in percent of the video's width; it goes to `end` if it has to move. `zoom` is what was asked: `framing` has what is allowed.
+ * @typedef {{ video: string, folder: string, videos: string[], images: number, frame: import("./framing.js").Size, ratio: number, screens: Record<ScreenName, Crop | null> }} Session
  * @typedef {{ busy: boolean, doing: string, message: string }} State
  */
 
@@ -24,6 +26,9 @@ const say = (element, text) => {
 /** @type {Session} */
 const session = await (await fetch("session")).json();
 const { screens, ratio } = session;
+/** What limits the zoom out, asked once: dragging must not wait for anything. */
+const data = new Uint16Array(await (await fetch("edges")).arrayBuffer());
+const edges = { data, images: session.images, columns: data.length / session.images / 4 };
 
 /** The screen whose frame is on the video: always one with a crop. @type {ScreenName} */
 let current = screens.mobile ? "mobile" : "tablet";
@@ -41,32 +46,99 @@ const images = Array.from({ length: session.images }, (_, index) => {
 
 // --- The crop ---
 
-/** Whole numbers inside the range in which the crop can move. @param {Crop} crop */
-const range = ({ half }) => ({ min: Math.ceil(half), max: Math.floor(100 - half) });
+/** @type {Record<string, { key: string, limit: number, gaps: import("./framing.js").Gaps }>} The last one of each screen. */
+const limits = {};
+/** The crop as the CLI will cut it, with the zoom out it allows there. @param {ScreenName} name */
+function framing(name) {
+  const { shape, focus: start, move, end, zoom } = /** @type {Crop} */ (screens[name]);
+  /** @type {import("./framing.js").Path} */
+  const focus = [start, move ? end : start];
+  const key = focus.join();
+  if (limits[name]?.key !== key) limits[name] = { key, ...zoomLimit(edges, session.frame, shape, focus) };
+  const { limit, gaps } = limits[name];
+  return { shape, focus, zoom: Math.min(zoom, limit), gaps, limit };
+}
+/** How far the video is, from 0 to 1. */
+const progress = () => position / (images.length - 1);
+/** Which of the two positions is nearer. */
+const atEnd = () => chosen().move && progress() > 0.5;
+
+/** Half of the crop's width, which grows with the zoom. @param {ScreenName} name */
+const halfOf = (name) => (viewAt(session.frame, framing(name), 0).width / session.frame.width) * 50;
+/** Whole numbers inside the range in which the crop can move. */
+function range() {
+  const half = halfOf(current);
+  return { min: Math.ceil(half), max: Math.floor(100 - half) };
+}
 /** @param {number} value @param {number} min @param {number} max */
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
-/** Where the frame is: --focus can point nearer to an edge than the crop reaches, and it stops there. @param {Crop} crop */
-const centreOf = ({ focus, half }) => clamp(focus, half, 100 - half);
-
-/** The part of the video a screen shows, in fractions of it. @param {ScreenName} name */
-function shown(name) {
-  const crop = screens[name];
-  const shape = SCREENS[name].width / SCREENS[name].height;
-  const width = Math.min(1, shape / ratio);
-  const height = Math.min(1, ratio / shape);
-  const centre = crop ? centreOf(crop) / 100 : 0.5;
-  return { left: centre - width / 2, top: (1 - height) / 2, width, height };
+/** The position being edited: --focus can point nearer to an edge than the crop reaches, and it stops there. */
+function centre() {
+  const half = halfOf(current);
+  return clamp(atEnd() ? chosen().end : chosen().focus, half, 100 - half);
 }
 
-/** @param {number} focus */
-function move(focus) {
-  const { min, max } = range(chosen());
-  chosen().focus = clamp(Math.round(focus), min, max);
+/** The part of the video a screen shows and the gaps above and below it, in fractions of the video. @param {ScreenName} name */
+function shown(name) {
+  const shape = SCREENS[name].width / SCREENS[name].height;
+  if (!screens[name]) {
+    const [width, height] = [Math.min(1, shape / ratio), Math.min(1, ratio / shape)];
+    return { left: (1 - width) / 2, top: (1 - height) / 2, width, height, above: 0, below: 0 };
+  }
+  // A common screen is narrower than the crop: it shows the middle of it.
+  const { width: w, height: h } = session.frame;
+  const view = viewAt(session.frame, framing(name), progress());
+  const width = Math.min(view.width, (view.above + view.height + view.below) * shape);
+  const left = view.left + (view.width - width) / 2;
+  return { left: left / w, top: view.top / h, width: width / w, height: view.height / h, above: view.above / h, below: view.below / h };
+}
+
+/** Moves the position being edited. @param {number} to */
+function move(to) {
+  const { min, max } = range();
+  chosen()[atEnd() ? "end" : "focus"] = clamp(Math.round(to), min, max);
   draw();
+}
+/** The zoom that was lowered on the way stays lowered. */
+function settle() {
+  chosen().zoom = framing(current).zoom;
+}
+/** @param {number} focus One place, without moving or zooming out. */
+function reset(focus) {
+  Object.assign(chosen(), { move: false, zoom: 0 });
+  move(focus);
 }
 
 // --- Drawing ---
+
+const layer = () => document.createElement("canvas");
+const [row, soft, gap] = [layer(), layer(), layer()];
+/** Continues the picture from its row at `edge` to fill `from`-`to`: its own colours, softer outwards. @param {any} canvas @param {number} from @param {number} to @param {number} edge */
+function extend(canvas, from, to, edge) {
+  const { width } = canvas;
+  const height = to - from;
+  if (height < 1) return;
+  const context = canvas.getContext("2d");
+  Object.assign(row, { width, height: 1 });
+  /** @type {any} */ (row.getContext("2d")).drawImage(canvas, 0, edge, width, 3, 0, 0, width, 1);
+  Object.assign(soft, { width: 130, height: 1 });
+  const blurred = /** @type {any} */ (soft.getContext("2d"));
+  blurred.imageSmoothingQuality = "high";
+  blurred.drawImage(row, 0, 0, 130, 1);
+  context.drawImage(row, 0, 0, width, 1, 0, from, width, height);
+  Object.assign(gap, { width, height });
+  const over = /** @type {any} */ (gap.getContext("2d"));
+  over.drawImage(soft, 0, 0, 130, 1, 0, 0, width, height);
+  const up = from === 0;
+  const fade = over.createLinearGradient(0, up ? height : 0, 0, up ? 0 : height);
+  fade.addColorStop(0, "transparent");
+  fade.addColorStop(0.5, "#000");
+  over.globalCompositeOperation = "destination-in";
+  over.fillStyle = fade;
+  over.fillRect(0, 0, width, height);
+  context.drawImage(gap, 0, from);
+}
 
 function draw() {
   const image = images[position];
@@ -76,9 +148,13 @@ function draw() {
     if (whole.width !== w || whole.height !== h) Object.assign(whole, { width: w, height: h });
     whole.getContext("2d").drawImage(image, 0, 0);
     for (const result of results) {
-      const { left, top, width, height } = shown(result.dataset.screen);
+      const { left, top, width, height, above, below } = shown(result.dataset.screen);
       const canvas = result.querySelector("canvas");
-      canvas.getContext("2d").drawImage(image, left * w, top * h, width * w, height * h, 0, 0, canvas.width, canvas.height);
+      const scale = canvas.height / (above + height + below);
+      const [from, to] = [Math.round(above * scale), Math.round((above + height) * scale)];
+      canvas.getContext("2d").drawImage(image, left * w, top * h, width * w, height * h, 0, from, canvas.width, to - from);
+      extend(canvas, 0, from, from);
+      extend(canvas, to, canvas.height, to - 3);
     }
   }
   const crop = chosen();
@@ -87,13 +163,27 @@ function draw() {
   $("frame").style.width = `${width * 100}%`;
   $("before").style.width = `${left * 100}%`;
   $("after").style.left = `${(left + width) * 100}%`;
-  const { min, max } = range(crop);
+  const { min, max } = range();
+  const value = atEnd() ? crop.end : crop.focus;
   $("frame").setAttribute("aria-valuemin", min);
   $("frame").setAttribute("aria-valuemax", max);
-  $("frame").setAttribute("aria-valuenow", clamp(crop.focus, min, max));
-  $("frame").setAttribute("aria-valuetext", `${crop.focus}% across the video`);
-  $("suggested").setAttribute("aria-pressed", String(crop.focus === crop.suggested));
-  $("centre").setAttribute("aria-pressed", String(crop.focus === 50));
+  $("frame").setAttribute("aria-valuenow", clamp(value, min, max));
+  $("frame").setAttribute("aria-valuetext", `${crop.move ? (atEnd() ? "End: " : "Start: ") : ""}${value}% across the video`);
+  const { zoom, limit } = framing(current);
+  const still = !crop.move && zoom === 0;
+  $("suggested").setAttribute("aria-pressed", String(still && crop.focus === crop.suggested));
+  $("centre").setAttribute("aria-pressed", String(still && crop.focus === 50));
+  $("move").checked = crop.move;
+  $("ends").hidden = !crop.move;
+  $("start").setAttribute("aria-pressed", String(!atEnd()));
+  $("end").setAttribute("aria-pressed", String(atEnd()));
+  $("zoomer").hidden = limit === 0;
+  $("nozoom").hidden = limit > 0;
+  $("instead").hidden = crop.move;
+  if ($("zoom").max !== String(limit)) $("zoom").max = String(limit);
+  $("zoom").value = String(zoom);
+  $("zoom").setAttribute("aria-valuetext", zoom ? `${zoom}%` : "Off");
+  say($("zoomed"), zoom ? `${zoom}%` : "Off");
 }
 
 /** @param {ScreenName} name */
@@ -104,12 +194,40 @@ function choose(name) {
   $("stage").className = `stage ${name}`;
   say($("tag"), label);
   $("frame").setAttribute("aria-label", `${label} frame`);
+  $("tools").setAttribute("aria-label", label);
   $("suggested").hidden = chosen().suggested === 50;
   draw();
 }
 
-$("suggested").onclick = () => move(chosen().suggested);
-$("centre").onclick = () => move(50);
+$("suggested").onclick = () => reset(chosen().suggested);
+$("centre").onclick = () => reset(50);
+
+$("move").onchange = () => {
+  const crop = chosen();
+  const { min, max } = range();
+  if ($("move").checked) {
+    Object.assign(crop, { move: true, focus: clamp(crop.focus - 24, min, max), end: clamp(crop.focus + 24, min, max) });
+    play(false);
+    seek(0);
+  } else {
+    Object.assign(crop, { move: false, focus: clamp(Math.round((crop.focus + crop.end) / 2), min, max) });
+    draw();
+  }
+  settle();
+};
+/** @param {boolean} end Shows the position that will be edited. */
+function jump(end) {
+  play(false);
+  seek(end ? images.length - 1 : 0);
+}
+$("start").onclick = () => jump(false);
+$("end").onclick = () => jump(true);
+/** Editing a position that is not on screen would be blind. */
+const snap = () => chosen().move && jump(atEnd());
+$("zoom").oninput = () => {
+  chosen().zoom = Number($("zoom").value);
+  draw();
+};
 
 // --- Moving the frame ---
 
@@ -118,31 +236,40 @@ const frame = $("frame");
 let grabbed = null;
 frame.addEventListener("pointerdown", (/** @type {PointerEvent} */ event) => {
   if (event.button !== 0) return;
-  grabbed = { x: event.clientX, focus: centreOf(chosen()) };
+  snap();
+  grabbed = { x: event.clientX, focus: centre() };
   frame.setPointerCapture(event.pointerId);
 });
 frame.addEventListener("pointermove", (/** @type {PointerEvent} */ event) => {
   if (grabbed && event.clientX !== grabbed.x) move(grabbed.focus + ((event.clientX - grabbed.x) / $("stage").clientWidth) * 100);
 });
-for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) frame.addEventListener(end, () => (grabbed = null));
+for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  frame.addEventListener(end, () => {
+    if (grabbed) settle();
+    grabbed = null;
+  });
+}
 frame.addEventListener("keydown", (/** @type {KeyboardEvent} */ event) => {
   const crop = chosen();
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  const { min, max } = range(crop);
+  const { min, max } = range();
+  const from = atEnd() ? crop.end : crop.focus;
   const step = event.shiftKey ? 5 : 1;
   /** @type {Record<string, number>} */
   const to = {
-    ArrowLeft: crop.focus - step,
-    ArrowDown: crop.focus - step,
-    ArrowRight: crop.focus + step,
-    ArrowUp: crop.focus + step,
+    ArrowLeft: from - step,
+    ArrowDown: from - step,
+    ArrowRight: from + step,
+    ArrowUp: from + step,
     Home: min,
     End: max,
   };
   const focus = to[event.key];
   if (focus === undefined) return;
   event.preventDefault();
+  snap();
   move(focus);
+  settle();
 });
 
 // --- Time ---
@@ -170,7 +297,10 @@ $("position").oninput = () => {
 
 // --- Generating ---
 
+/** Something is being made, for this page or another one: the events say it. */
 let busy = false;
+/** This page has asked and has no answer yet. */
+let asking = false;
 let connected = false;
 /** What to say when nothing is being made: a refusal of this page, or how the last generation ended. */
 function idle(/** @type {string} */ message, canReplace = false) {
@@ -179,30 +309,34 @@ function idle(/** @type {string} */ message, canReplace = false) {
   $("replace").hidden = !canReplace;
 }
 function ready() {
-  $("generate").setAttribute("aria-disabled", String(busy || !connected));
+  $("generate").setAttribute("aria-disabled", String(busy || asking || !connected));
 }
 
 /** @param {boolean} replace */
 async function generate(replace) {
-  if (busy || !connected) return;
-  busy = true;
+  if (busy || asking || !connected) return;
+  asking = true;
   ready();
   $("replace").hidden = true;
   // A screen that is not cropped has nothing to say: it repeats the other.
-  const focusOf = (/** @type {ScreenName} */ name) => ({ focus: (screens[name] ?? chosen()).focus });
-  const body = JSON.stringify({ mobile: focusOf("mobile"), tablet: focusOf("tablet"), videos: $("videos").checked, replace });
+  const cropOf = (/** @type {ScreenName} */ name) => {
+    const { focus, zoom } = framing(screens[name] ? name : current);
+    return { focus: focus[0], move: focus[0] !== focus[1], end: focus[1], zoom };
+  };
+  const body = JSON.stringify({ mobile: cropOf("mobile"), tablet: cropOf("tablet"), videos: $("videos").checked, replace });
   try {
     const response = await fetch("generate", { method: "POST", headers: { "Content-Type": "application/json" }, body });
     if (response.ok) return; // the events tell the rest
     const { exists, error } = await response.json();
-    busy = false;
+    if (busy) return; // another page was first, and the events are telling it
     if (exists) idle(`${exists.join(" and ")} already ${exists.length > 1 ? "exist" : "exists"}. Nothing was changed.`, true);
     else idle(error);
   } catch {
-    busy = false;
     idle(CLOSED);
+  } finally {
+    asking = false;
+    ready();
   }
-  ready();
 }
 $("generate").onclick = () => generate(false);
 $("replace").onclick = () => {

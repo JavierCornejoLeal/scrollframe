@@ -36,7 +36,7 @@ Design: `design/crop-editor/01-frames-on-the-video.html` (repo root, untracked).
 ## Tasks
 - [x] T1 S1–S8 Editor with tests, help, READMEs, changeset · worker
 - [ ] T2 S1–S8 Real videos, comparison with the artboard, independent check, review, PR · parent
-- [ ] T3 S9–S10 Frame that moves while scrolling and limited zoom out, generator and editor, after T1 · worker
+- [x] T3 S9–S10 Frame that moves while scrolling and limited zoom out, generator and editor, after T1 · worker
 - [ ] T4 S10 Check with at least 20 new clips · parent
 
 ## Log
@@ -49,3 +49,6 @@ Design: `design/crop-editor/01-frames-on-the-video.html` (repo root, untracked).
 - L7: "De acuerdo, pero no podemos dejar este producto hacer ese zoom y se quede mal, entonces pondriamos un limite o algo" / "La idea que siempre se vea correcto de alguna manera para que simplemente quede lo mas correcto posible con los recursos de los que se disponen basicamente"
 - L8: "Esto es una demo pero la gente lo usaria entonces simplemente tener esos videos al 100% no garantiza que luego un usuario lo pruebe y le funcione correctamne". Tried on 49 clips (phone, centred): first rule allowed zoom in 23, two clearly wrong (track 8533121 lost its texture, amber bottle 5538185 lost its outline). Added the texture measure and a sharper filling: 20 allowed, no clear failure, slight marks in 11707806 and 8533121; S10's numbers are stricter still and leave both out. These clips were used to choose the numbers, hence T4.
 - L9: T1 by a worker: 567 CLI tests, 6 browser tests in three engines, 13 existing commands identical to 0.10.0 except HELP. Parent, on the 4K house clip: ready in 1.9 s, frame dragged, 235 frames and both videos (1296x2160, 1728x2160) written, exit 0 on closing the page.
+- L10: Native review of a1d85ac approved (3 lenses), with non-blocking findings sent to the T3 worker: refusal message lost by event order, Ctrl+C twice under npx, the two videos moved without rollback, secret address visible in the opener's arguments.
+- L11: Independent check of a1d85ac: S1-S6 and S8 met (about 55 bad requests refused, 30 interruptions clean, 18 of 18 printed commands byte-identical, existing commands unchanged). S7 failed in corner cases: the original could be deleted when it lives inside the replaced folder (the ordinary command with --force does it too), a link in another case, broken links, plus messages, accents in names and non-square pixels. All sent to the T3 worker.
+- L12: T3 by a worker, with the ten review defects: 634 CLI tests, 9 browser tests in three engines; ordinary commands byte-identical to a1d85ac except HELP. House 4K at the limit: 30% lowered to 11% (phone) and 6% (tablet), ceiling only.

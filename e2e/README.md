@@ -23,7 +23,7 @@ cp <repo>/e2e/fixture/tests/* "$WORK/tests/"
 
 ## Crop editor
 
-`tests/editor.spec.mjs` starts the installed `scrollframe edit` on a copy of `input.mp4` in its own temp folder, moves the frames, generates, and checks that the printed command gives the same files. It does not use the preview server.
+`tests/editor.spec.mjs` starts the installed `scrollframe edit` on a copy of `input.mp4` in its own temp folder, moves the frames, generates, and checks that the printed command gives the same files. It does the same with a frame that moves and is zoomed out, and compares the limit shown with the one the CLI says. It does not use the preview server.
 
 ## Long-sequence benchmarks
 

@@ -2,16 +2,19 @@ import type { ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { closeFramesOnly, ordinaryCommand, retryCommand } from "./closing.js";
-import { SCREEN_NAME, checkWritable, cropVideos, croppedPath } from "./crop-video.js";
+import { zoomLimit, type Framing } from "../editor/framing.js";
+import { SCREEN_NAME, checkWritable, cropVideos, croppedPath, isThere } from "./crop-video.js";
 import { startEditorServer, type EditorRequest, type EditorServer, type EditorState } from "./editor-server.js";
-import { INTERRUPTS, findSequence } from "./generate.js";
-import { SCREENS, UsageError, type GenerateOptions, type ScaffoldFlags } from "./options.js";
+import { INTERRUPTS, checkOutside, findSequence } from "./generate.js";
+import { SCREENS, UsageError, focusOf, pathOf, type GenerateOptions, type ScaffoldFlags, type Screen } from "./options.js";
 import { readPreview, type Preview } from "./preview.js";
 import type { CliIO, RunDeps } from "./run.js";
 import { flagUrl, framesOnlyPlan, planScaffold, withoutSetup, type ScaffoldPlan } from "./scaffold.js";
 
 /** Longer than a reload, or than a page takes to connect again. */
 const PAGE_CLOSED_MS = 5000;
+/** Under npx, one Ctrl+C can arrive twice: from the terminal and from npx. */
+const SAME_SIGNAL_MS = 1000;
 
 /** Why an option makes no sense here, or null. */
 function refusal(options: GenerateOptions, flags: ScaffoldFlags): string | null {
@@ -45,7 +48,7 @@ function inPlainWords(what: string, error: unknown, folder: string): string {
   let why = ". The terminal says why.";
   if (code === "EACCES" || code === "EPERM" || code === "EROFS") why = `: there is no permission to write in ${folder}.`;
   else if (code === "ENOSPC") why = ": the disk is full.";
-  else if (error instanceof UsageError) why = `: ${error.message}`;
+  else if (error instanceof UsageError) why = `: ${error.message.replace(/[^.]$/, "$&.")}`;
   return `${what} could not be made${why} You can try again.`;
 }
 
@@ -61,19 +64,23 @@ interface Interruption {
 
 /**
  * The whole session listens to Ctrl+C, so that it can end by saying what was changed. The first one
- * stops ffmpeg and lets everything clean up after itself; a second one acts at once.
+ * stops ffmpeg and lets everything clean up after itself; a later one acts at once.
  */
 function watchSession(onStop: () => void): Interruption {
   let child: ChildProcess | null = null;
   let stopped = false;
+  let stoppedAt = 0;
   let making = false;
   let echo = false;
   const interrupt = (signal: NodeJS.Signals) => {
     if (!stopped) {
       stopped = true;
+      stoppedAt = performance.now();
       echo = making;
       child?.kill();
       onStop();
+    } else if (performance.now() - stoppedAt < SAME_SIGNAL_MS) {
+      // The same one again, or the one generateSequence raises.
     } else if (echo && !making) {
       echo = false; // generateSequence, once it had cleaned up
     } else {
@@ -120,6 +127,12 @@ export async function runEditor(given: GenerateOptions, flags: ScaffoldFlags, io
   if (!existsSync(given.input)) return fail(`Video not found: ${given.input}`, 2);
 
   const plan = planFrames(given, flags, deps);
+  try {
+    await checkOutside(plan.generate.out, [given.input]);
+  } catch (error) {
+    if (error instanceof UsageError) return fail(`${error.message}\nNothing was changed.`, 2);
+    throw error;
+  }
   let finish!: () => void;
   const finished = new Promise<void>((resolve) => (finish = resolve));
   const interruption = watchSession(() => finish());
@@ -138,7 +151,7 @@ export async function runEditor(given: GenerateOptions, flags: ScaffoldFlags, io
       return error instanceof UsageError ? fail(error.message, 2) : fail(`Unexpected error: ${(error as Error).message}`, 1);
     }
     if (preview.images.length === 0) {
-      const command = ordinaryCommand({ ...plan.generate, focus: undefined }, flags);
+      const command = ordinaryCommand({ ...plan.generate, focus: undefined, zoomOut: undefined }, flags);
       const how = command ? `with:\n  ${command}` : "with the same command without edit.";
       return fail(`${given.input} needs no crop: phones and tablets use the whole video. Make its frames ${how}`, 2);
     }
@@ -163,7 +176,7 @@ export async function runEditor(given: GenerateOptions, flags: ScaffoldFlags, io
       },
     });
     write(`Choose the crops here:\n  ${server.url}\nClose that page or press Ctrl+C to finish.\n`);
-    if (deps.interactive) await deps.openBrowser(server.url).catch(() => {}); // the address is already printed
+    if (deps.interactive) await deps.openBrowser(server.openingUrl).catch(() => {}); // the address is already printed
     await finished;
     clearTimeout(closing);
     await session.settled();
@@ -175,8 +188,9 @@ export async function runEditor(given: GenerateOptions, flags: ScaffoldFlags, io
       write("Nothing was changed.\n");
       return 1;
     }
-    if (retryCommand(made, flags, null)) write(`\n${closeFramesOnly({ ...plan, generate: made }, plan.generate, flags)}`);
-    else write("\nNot set up: only the frames were generated. The ordinary command, without edit, sets the project up.\n");
+    const what = session.videosMade() ? "the frames and the videos" : "the frames";
+    if (retryCommand(made, flags, null)) write(`\n${closeFramesOnly({ ...plan, generate: made }, plan.generate, flags, what)}`);
+    else write(`\nNot set up: only ${what} were generated. The ordinary command, without edit, sets the project up.\n`);
     return 0;
   } finally {
     interruption.end();
@@ -201,6 +215,8 @@ function createSession(
   const targets = cropped.map((screen) => croppedPath(input, screen));
 
   let state: EditorState = { busy: false, doing: "", message: "" };
+  /** A request is being checked: nobody is told until it is accepted, but no other one gets in. */
+  let checking = false;
   let working: Promise<void> = Promise.resolve();
   /** What this session wrote, which it replaces without asking. */
   let made: GenerateOptions | null = null;
@@ -210,26 +226,48 @@ function createSession(
     changed();
   };
 
-  /** What generating would replace, as the page names it. */
-  async function alreadyThere({ videos, replace }: EditorRequest): Promise<string[]> {
+  /** The crops asked for, never zoomed out beyond the limit. A screen that is not cropped repeats the other one. */
+  function framings(request: EditorRequest): Record<Screen, Framing> {
+    const framingOf = (screen: Screen): Framing => {
+      const { shape } = preview.screens[screen]!;
+      const asked = request[screen];
+      // Hundredths, so that the printed command can always repeat them.
+      const [start, end, zoom] = [asked.focus, asked.move ? asked.end : asked.focus, asked.zoom].map((value) => Math.round(value * 100) / 100);
+      const focus = [start!, end!] as const;
+      const { gaps, limit } = zoomLimit(preview.edges, preview.frame, shape, focus);
+      return { shape, focus, zoom: Math.min(zoom!, limit), gaps };
+    };
+    const [first, second = first] = cropped.map(framingOf);
+    return { mobile: preview.screens.mobile ? first! : second!, tablet: second! };
+  }
+
+  /** What generating would replace: how the page names it, and which videos are there. */
+  async function alreadyThere({ videos, replace }: EditorRequest): Promise<{ names: string[]; there: string[] }> {
     const names: string[] = [];
+    const there: string[] = [];
     const sequence = await findSequence(options.out);
     if (sequence.length > 0 && !made) names.push(folder);
     if (videos) {
       for (const target of targets) {
-        if (!existsSync(target)) continue;
-        if (realpathSync(target) === realpathSync(input)) {
+        if (!isThere(target)) continue;
+        // The system's own spelling: on macOS and Windows one file can be written in more than one way.
+        if (existsSync(target) && realpathSync.native(target) === realpathSync.native(input)) {
           throw new UsageError(`${basename(target)} is the video being edited, so it cannot be replaced.`);
         }
+        there.push(target);
         if (!written.has(target)) names.push(basename(target));
       }
     }
-    return options.force || replace ? [] : names;
+    return { names: options.force || replace ? [] : names, there };
   }
 
-  async function make(request: EditorRequest): Promise<string> {
-    const focus = { mobile: request.mobile.focus, tablet: request.tablet.focus };
-    const chosen: GenerateOptions = { ...options, focus, force: options.force || request.replace || made !== null };
+  /** `replace` are the videos there when it was asked, which may be replaced. */
+  async function make(request: EditorRequest, replace: string[]): Promise<string> {
+    const crops = framings(request);
+    const focus = { mobile: focusOf(...crops.mobile.focus), tablet: focusOf(...crops.tablet.focus) };
+    const zoomOut = { mobile: crops.mobile.zoom, tablet: crops.tablet.zoom };
+    const zoomed = zoomOut.mobile > 0 || zoomOut.tablet > 0;
+    const chosen: GenerateOptions = { ...options, focus, zoomOut: zoomed ? zoomOut : undefined, force: options.force || request.replace || made !== null };
     const videosFailed = (error: unknown) => {
       io.stderr.write(`The videos could not be made: ${(error as Error).message}\n`);
       return inPlainWords("The videos", error, resolve(dirname(input)));
@@ -241,6 +279,7 @@ function createSession(
         return videosFailed(error);
       }
     }
+    let frameCount = 0;
     try {
       const log = (line: string) => {
         interruption.check(); // Ctrl+C before generateSequence listens to it
@@ -248,7 +287,8 @@ function createSession(
       };
       set({ doing: "the frames" }); // the first one of a 4K video takes a moment
       const progress = (done: number, total: number) => set({ doing: `frame ${done} of ${total}` });
-      const { manifest, manifestPath } = await interruption.sequence(deps.generate(chosen, log, progress));
+      const { manifest, manifestPath } = await interruption.sequence(deps.generate(chosen, log, progress, preview.edges));
+      frameCount = manifest.frameCount;
       made = chosen;
       write(`Done: ${manifest.frameCount} frames -> ${manifestPath}\n`);
       const command = retryCommand(chosen, flags, null);
@@ -266,7 +306,9 @@ function createSession(
         ffmpeg: preview.ffmpeg,
         input,
         duration: preview.duration,
-        crops: cropped.map((screen) => ({ screen, shape: preview.screens[screen]!.shape, focus: focus[screen] })),
+        frames: frameCount,
+        crops: cropped.map((screen) => ({ screen, ...crops[screen] })),
+        replace: new Set(options.force ? targets : [...replace, ...written]),
         started: interruption.started,
         check: interruption.check,
         progress: (screen, percent) => set({ doing: `the ${SCREEN_NAME[screen]} video: ${percent}%` }),
@@ -289,37 +331,42 @@ function createSession(
       folder,
       videos: targets.map((target) => basename(target)),
       images: preview.images.length,
-      ratio: preview.ratio,
+      frame: preview.frame,
+      ratio: preview.frame.width / preview.frame.height,
       screens: Object.fromEntries(
         SCREENS.map((screen) => {
           const crop = preview.screens[screen];
-          return [screen, crop && { half: crop.half, suggested: crop.suggested, focus: options.focus?.[screen] ?? crop.suggested }];
+          const [focus, end] = pathOf(options.focus?.[screen] ?? crop?.suggested);
+          return [screen, crop && { ...crop, focus, move: focus !== end, end, zoom: options.zoomOut?.[screen] ?? 0 }];
         }),
       ),
     },
     images: preview.images,
+    edges: Buffer.from(preview.edges.data.buffer),
     state: () => state,
     /** The options of the last frames made, or null. */
     framesMade: () => made,
+    videosMade: () => written.size > 0,
     settled: () => working,
     async generate(request: EditorRequest): Promise<{ status: number; body: unknown }> {
-      if (state.busy || interruption.stopped) {
-        return { status: 409, body: { error: "Something is already being generated. Wait until it ends." } };
-      }
-      set({ busy: true, doing: "", message: "" }); // before anything is awaited: another page may ask too
+      const refused = { status: 409, body: { error: "Something is already being generated. Wait until it ends." } };
+      if (state.busy || checking || interruption.stopped) return refused;
+      checking = true; // before anything is awaited: another page may ask too
+      let there: string[];
       try {
-        const exists = await alreadyThere(request);
-        if (exists.length > 0) {
-          set({ busy: false });
-          return { status: 409, body: { exists } };
-        }
+        const found = await alreadyThere(request);
+        if (found.names.length > 0) return { status: 409, body: { exists: found.names } };
+        if (interruption.stopped) return refused;
+        there = found.there;
+        set({ busy: true, doing: "", message: "" });
       } catch (error) {
         io.stderr.write(`${(error as Error).message}\n`);
-        set({ busy: false });
         const message = error instanceof UsageError ? error.message : inPlainWords("The frames", error, folder);
         return { status: 422, body: { error: message } };
+      } finally {
+        checking = false;
       }
-      working = make(request).then((message) => set({ busy: false, doing: "", message }));
+      working = make(request, there).then((message) => set({ busy: false, doing: "", message }));
       return { status: 202, body: {} };
     },
   };
