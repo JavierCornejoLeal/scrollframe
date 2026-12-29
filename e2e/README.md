@@ -21,6 +21,10 @@ The prepared project is a snapshot. After you edit anything under `e2e/fixture/t
 cp <repo>/e2e/fixture/tests/* "$WORK/tests/"
 ```
 
+## Crop editor
+
+`tests/editor.spec.mjs` starts the installed `scrollframe edit` on a copy of `input.mp4` in its own temp folder, moves the frames, generates, and checks that the printed command gives the same files. It does the same with a frame that moves and is zoomed out, and compares the limit shown with the one the CLI says. It does not use the preview server.
+
 ## Long-sequence benchmarks
 
 Both specs run the same harness (`tests/long-sequence.mjs`): 1,200 generated 640×360 WebP frames (9.7 MB), served by the test's own HTTP server with `Cache-Control: no-store`, through a startup, a 2 s forward sweep, a 2 s reverse sweep and five jumps. They assert correctness and bounds; times are reported, not asserted.

@@ -1,9 +1,13 @@
 import { parseArgs } from "node:util";
 import { posix, sep } from "node:path";
 import type { FrameSet, SequenceManifest } from "@scrollframe/core";
+import { MAX_ZOOM, type Path } from "../editor/framing.js";
 import type { Framework } from "./detect.js";
 
+export { cropLeft } from "../editor/framing.js";
+
 export const HELP = `Usage: scrollframe <video> [options]
+       scrollframe edit <video> [options]
 
 Extracts optimized WebP frames (mobile, tablet, desktop) and a manifest.json,
 from one video for every screen or, with --mobile and --tablet, one per screen.
@@ -11,11 +15,18 @@ In a terminal it also suggests how to set up your project (Next.js, React,
 Angular, Vue or plain HTML): you confirm or correct the framework, the folder
 and the URL, and it installs the package and writes the component.
 
+\`edit\` opens a page on this computer to choose what phones and tablets see and
+make the frames from there, and cropped videos too. It takes the options for the
+frames, except --mobile, --tablet and --widths, and does not set up the project.
+
 Options:
       --mobile <video>    Another video for phones, used whole (default: a crop of <video>)
       --tablet <video>    The same for tablets
       --focus <x>         Point of the video's width to centre those crops on: 0%-100%, left,
-                          center or right; two values are phone,tablet (default: 50%)
+                          center or right; two values are phone,tablet (default: 50%).
+                          A range such as 26%-74% moves them while scrolling
+      --zoom-out <0-30%>  Show more of the video's width in those crops, continuing the picture
+                          above or below. Never more than looks right in this video
   -o, --out <dir>         Output folder (default: public/sequence)
   -b, --base-url <url>    Public URL of the output folder (default: derived from --out)
   -f, --frames <n>        Frames, 2-20000, capped at the video's own (default: 15/s, at least 120)
@@ -33,6 +44,9 @@ Options:
   -h, --help              Show this help
 `;
 
+/** Where a crop is centred, in percent of the width: one place, or where it starts and where it ends. */
+export type Focus = number | Path;
+
 /** Screens that can have a video of their own instead of a crop of the main one. */
 export const SCREENS = ["mobile", "tablet"] as const;
 export type Screen = (typeof SCREENS)[number];
@@ -45,7 +59,9 @@ export interface GenerateOptions {
   /** The video for tablets, used whole. */
   tablet?: string;
   /** Where across the video each screen's crop is centred, 0 (left edge) to 100. Absent means 50. */
-  focus?: Record<Screen, number>;
+  focus?: Record<Screen, Focus>;
+  /** How much each screen's crop is zoomed out, 0 to 30. It is lowered to what looks right in the video. */
+  zoomOut?: Record<Screen, number>;
   out: string;
   baseUrl: string;
   frames: number;
@@ -86,6 +102,9 @@ export const SCREENS_WITH_WIDTHS =
 export const FOCUS_WITH_WIDTHS =
   "--focus cannot be used with --widths: those sizes are not cropped, so there is nothing to move. Leave out --widths to get crops for phones and tablets.";
 
+export const ZOOM_WITH_WIDTHS =
+  "--zoom-out cannot be used with --widths: those sizes are not cropped, so there is nothing to zoom out. Leave out --widths to get crops for phones and tablets.";
+
 const BREAKPOINTS = [
   { name: "mobile", maxViewportWidth: 767 },
   { name: "tablet", maxViewportWidth: 1279 },
@@ -112,18 +131,35 @@ function toInt(value: string, flag: string, min: number, max: number): number {
 
 const FOCUS_WORDS = new Map([["left", 0], ["center", 50], ["right", 100]]);
 
-/** `70%`, `70`, `left`, or a value for phones and another for tablets: `70%,60%`. */
-function parseFocus(value: string): Record<Screen, number> {
-  const points = value.split(",").map((part) => {
-    const text = part.trim();
-    return FOCUS_WORDS.get(text) ?? (/^\d+(?:\.\d+)?%?$/.test(text) ? Number(text.replace("%", "")) : NaN);
-  });
-  if (points.length > 2 || !points.every((point) => point >= 0 && point <= 100)) {
+/** `70%` or `70`; NaN for anything else. */
+const toPercent = (text: string) => (/^\d+(?:\.\d+)?%?$/.test(text) ? Number(text.replace("%", "")) : NaN);
+
+/** `70%`, `70`, `left`, a range such as `26%-74%`, or a value for phones and another for tablets: `70%,60%`. */
+function parseFocus(value: string): Record<Screen, Focus> {
+  const paths = value.split(",").map((part) => part.split("-").map((point) => FOCUS_WORDS.get(point.trim()) ?? toPercent(point.trim())));
+  if (paths.length > 2 || !paths.every((path) => path.length <= 2 && path.every((point) => point >= 0 && point <= 100))) {
     throw new UsageError(
-      `--focus must be a percentage of the width from 0% to 100%, or left, center or right; two values are phone,tablet. For example: --focus 70% or --focus 70%,60% (got "${value}").`,
+      `--focus must be a percentage of the width from 0% to 100%, or left, center or right; two values are phone,tablet, and a range moves while scrolling. For example: --focus 70%, --focus 70%,60% or --focus 26%-74% (got "${value}").`,
     );
   }
-  return { mobile: points[0]!, tablet: points[1] ?? points[0]! };
+  const [mobile, tablet] = paths.map((path) => focusOf(path[0]!, path[1] ?? path[0]!));
+  return { mobile: mobile!, tablet: tablet ?? mobile! };
+}
+
+/** One place when both are the same. */
+export const focusOf = (start: number, end: number): Focus => (start === end ? start : [start, end]);
+/** The start and the end of a focus, 50% when it is absent. */
+export const pathOf = (focus: Focus = 50): Path => (typeof focus === "number" ? [focus, focus] : focus);
+
+/** `20%`, `20`, or a value for phones and another for tablets: `20%,10%`. */
+function parseZoomOut(value: string): Record<Screen, number> {
+  const zooms = value.split(",").map((part) => toPercent(part.trim()));
+  if (zooms.length > 2 || !zooms.every((zoom) => zoom >= 0 && zoom <= MAX_ZOOM)) {
+    throw new UsageError(
+      `--zoom-out must be a percentage from 0% to ${MAX_ZOOM}%; two values are phone,tablet. For example: --zoom-out 15% or --zoom-out 15%,10% (got "${value}").`,
+    );
+  }
+  return { mobile: zooms[0]!, tablet: zooms[1] ?? zooms[0]! };
 }
 
 /** `public/sequence` -> `/sequence`; any other folder -> `/<last segment>`. */
@@ -139,31 +175,41 @@ export function parseCliArgs(argv: string[]): GenerateOptions | "help" {
   return parsed === "help" ? parsed : parsed.generate;
 }
 
+const OPTIONS = {
+  mobile: { type: "string" },
+  tablet: { type: "string" },
+  focus: { type: "string" },
+  "zoom-out": { type: "string" },
+  out: { type: "string", short: "o", default: "public/sequence" },
+  "base-url": { type: "string", short: "b" },
+  frames: { type: "string", short: "f" },
+  quality: { type: "string", short: "q" },
+  widths: { type: "string", short: "w" },
+  lossless: { type: "boolean", default: false },
+  ffmpeg: { type: "string" },
+  force: { type: "boolean", default: false },
+  yes: { type: "boolean", short: "y", default: false },
+  framework: { type: "string" },
+  name: { type: "string" },
+  "no-install": { type: "boolean", default: false },
+  "no-light-sets": { type: "boolean", default: false },
+  help: { type: "boolean", short: "h", default: false },
+} as const;
+
+/** `edit <video>` opens the editor. Alone, `edit` is a video of that name, as it always was. */
+export function isEditCommand(argv: string[]): boolean {
+  if (argv[0] !== "edit") return false;
+  // Not strict: a wrong option is reported later, with the rest of the command read the same way.
+  return parseArgs({ args: argv.slice(1), allowPositionals: true, strict: false, options: OPTIONS }).positionals.length > 0;
+}
+
 /** Frame options plus the project set-up flags. */
 export function parseCommandLine(argv: string[]): { generate: GenerateOptions; scaffold: ScaffoldFlags } | "help" {
   const { values, positionals, tokens } = parseArgs({
     args: argv,
     allowPositionals: true,
     tokens: true,
-    options: {
-      mobile: { type: "string" },
-      tablet: { type: "string" },
-      focus: { type: "string" },
-      out: { type: "string", short: "o", default: "public/sequence" },
-      "base-url": { type: "string", short: "b" },
-      frames: { type: "string", short: "f" },
-      quality: { type: "string", short: "q" },
-      widths: { type: "string", short: "w" },
-      lossless: { type: "boolean", default: false },
-      ffmpeg: { type: "string" },
-      force: { type: "boolean", default: false },
-      yes: { type: "boolean", short: "y", default: false },
-      framework: { type: "string" },
-      name: { type: "string" },
-      "no-install": { type: "boolean", default: false },
-      "no-light-sets": { type: "boolean", default: false },
-      help: { type: "boolean", short: "h", default: false },
-    },
+    options: OPTIONS,
   });
 
   if (values.help) return "help";
@@ -176,6 +222,8 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
   }
   const focus = values.focus === undefined ? undefined : parseFocus(values.focus);
   if (focus && values.widths !== undefined) throw new UsageError(FOCUS_WITH_WIDTHS);
+  const zoomOut = values["zoom-out"] === undefined ? undefined : parseZoomOut(values["zoom-out"]);
+  if (zoomOut && values.widths !== undefined) throw new UsageError(ZOOM_WITH_WIDTHS);
 
   const widths = (values.widths ?? DEFAULT_WIDTHS).split(",").map((w) => toInt(w.trim(), "--widths", 16, 7680));
   if (widths.length !== 3) throw new UsageError("--widths needs exactly three values: mobile,tablet,desktop.");
@@ -197,6 +245,7 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
       mobile: values.mobile,
       tablet: values.tablet,
       focus,
+      zoomOut,
       out: values.out,
       baseUrl: values["base-url"] ?? deriveBaseUrl(values.out),
       frames: toInt(values.frames ?? String(DEFAULT_FRAMES), "--frames", 2, MAX_FRAMES),
@@ -320,14 +369,6 @@ export function planAdaptiveSets(width: number, height: number): PlannedSet[] {
   full("desktop", hasLarge ? DESKTOP_WIDTH : null, DESKTOP_WIDTH, FULL_QUALITY);
   if (hasLarge) full("large", null, LARGE_WIDTH, FULL_QUALITY);
   return sets;
-}
-
-/**
- * Where a crop of `kept` px starts in a frame of `width` px: centred on `focus` (0-100, a percentage
- * of the width), and moved just enough to stay inside the frame.
- */
-export function cropLeft(width: number, kept: number, focus: number): number {
-  return Math.min(width - kept, Math.max(0, Math.floor((width * focus) / 100 - kept / 2)));
 }
 
 /** A whole frame inside the largest size the crop can have: never upscaled, even sides. */
