@@ -35,7 +35,7 @@ Design: `design/crop-editor/01-frames-on-the-video.html` (repo root, untracked).
 
 ## Tasks
 - [x] T1 S1–S8 Editor with tests, help, READMEs, changeset · worker
-- [ ] T2 S1–S8 Real videos, comparison with the artboard, independent check, review, PR · parent
+- [x] T2 S1–S8 Real videos, comparison with the artboard, independent check, review, PR · parent
 - [x] T3 S9–S10 Frame that moves while scrolling and limited zoom out, generator and editor, after T1 · worker
 - [x] T4 S10 Check with at least 20 new clips · parent
 
@@ -53,3 +53,4 @@ Design: `design/crop-editor/01-frames-on-the-video.html` (repo root, untracked).
 - L11: Independent check of a1d85ac: S1-S6 and S8 met (about 55 bad requests refused, 30 interruptions clean, 18 of 18 printed commands byte-identical, existing commands unchanged). S7 failed in corner cases: the original could be deleted when it lives inside the replaced folder (the ordinary command with --force does it too), a link in another case, broken links, plus messages, accents in names and non-square pixels. All sent to the T3 worker.
 - L12: T3 by a worker, with the ten review defects: 634 CLI tests, 9 browser tests in three engines; ordinary commands byte-identical to a1d85ac except HELP. House 4K at the limit: 30% lowered to 11% (phone) and 6% (tablet), ceiling only.
 - L13: T4, 21 clips never seen (no close-ups of people were available), always asking for 30%: 19 allowed none, a night skyline 30%, a mountain 15% with visible streaks in the blue sky of its last frames. Rule tightened: the worst image decides instead of the 80th percentile, and the colour error allowed goes from 6-12 to 4-7. After it, 1 of 21 new and 6 of the earlier clips allow zoom, all of them products or lights on a plain background, and none looks wrong; the house allows none. The tightening used these 21 clips, so they no longer count as unseen.
+- L14: 965 tests, editor in three browsers, 22 packed-CLI tests. Native review of a1d85ac..9cdc2c8 approved; its only suggestion (test the gap below) added in `fill.test.ts`. Notes for 0.11.0 written.
