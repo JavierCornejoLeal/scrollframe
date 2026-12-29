@@ -34,7 +34,7 @@ npx @scrollframe/cli hero.mp4 --focus 26%-74%,50%
 
 - It goes from the first position to the second along the frames. Nothing is made up: it is always the real picture.
 
-If the crop is only a little too tight, `--zoom-out` shows more of the width and continues the picture above or below. It is for videos that end in something plain, such as sky or a wall:
+If the crop is only a little too tight, `--zoom-out` shows more of the width and continues the picture above or below. It is for a product on a plain background, such as black or a smooth wall; most other videos allow none, and `--focus` with two positions suits them better:
 
 ```bash
 npx @scrollframe/cli hero.mp4 --zoom-out 15%

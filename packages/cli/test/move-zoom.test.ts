@@ -150,17 +150,17 @@ describe("the limit of the zoom", () => {
   });
 
   it.each([
-    // Colour error: a step of `value` between the inner row and the edge. Full up to 6, none from 12, under 3% is none.
-    [6, 0, 15],
-    [9, 0, 7.5],
-    [10.5, 0, 3.75],
-    [11, 0, 0],
-    [12, 0, 0],
+    // Colour error: a step of `value` between the inner row and the edge. Full up to 4, none from 7, under 3% is none.
+    [4, 0, 15],
+    [5.5, 0, 7.5],
+    [6.25, 0, 3.75],
+    [6.5, 0, 0],
+    [7, 0, 0],
     // Vertical texture: full up to 1.1, none from 1.8.
     [0, 1.1, 15],
     [0, 1.45, 7.5],
     [0, 1.8, 0],
-    [9, 1.7, 0],
+    [5.5, 1.7, 0],
   ])("a colour error of %d and a texture of %d allow %d%%", (error, texture, gap) => {
     const data = new Uint16Array(4 * 640);
     for (const edge of [0, 1]) data.fill(error * 100, edge * 1280, edge * 1280 + 640).fill(texture * 100, edge * 1280 + 640, edge * 1280 + 1280);
@@ -178,10 +178,10 @@ describe("the limit of the zoom", () => {
     expect(zoomLimit(busyAt(440, 640), frame, shape, still).limit).toBeLessThan(30);
   });
 
-  it("a fifth of the images may be worse, not more", () => {
+  it("the worst image decides: it has to look right in all of them", () => {
     const some = (bad: number) => edges(10, (_x, y, image) => (image < bad && y % 2 ? 200 : 90));
-    expect(zoomLimit(some(2), frame, shape, still).limit).toBe(30);
-    expect(zoomLimit(some(3), frame, shape, still).limit).toBe(0);
+    expect(zoomLimit(some(0), frame, shape, still).limit).toBe(30);
+    expect(zoomLimit(some(1), frame, shape, still).limit).toBe(0);
   });
 
   it("never wider than the video", () => {

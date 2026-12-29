@@ -9,7 +9,7 @@ const MIN_GAP = 3;
 /** What is trimmed from an edge before it is continued: some videos have a black line there. */
 const TRIM = 0.01;
 /** Full gap up to the first value of each measure, none from the second. */
-const ERROR = [6, 12];
+const ERROR = [4, 7];
 const TEXTURE = [1.1, 1.8];
 /** The softer colours of a gap have about this many steps across. */
 export const SOFT_COLUMNS = 130;
@@ -63,8 +63,8 @@ export function zoomLimit({ columns, images, data }, frame, shape, focus) {
       for (let x = first; x < last; x++) texture += data[start + columns + x];
       textures[image] = texture / (last - first) / 100;
     }
-    const usual = (/** @type {Float64Array} */ values) => at(values.sort(), (images - 1) * 0.8);
-    const gap = images > 0 ? MAX_GAP * Math.min(ramp(usual(errors), ERROR), ramp(usual(textures), TEXTURE)) : 0;
+    // The worst moment decides: a gap that looks wrong only for a while looks wrong.
+    const gap = images > 0 ? MAX_GAP * Math.min(ramp(Math.max(...errors), ERROR), ramp(Math.max(...textures), TEXTURE)) : 0;
     return gap < MIN_GAP ? 0 : gap;
   };
   const gaps = { top: gapAt(0), bottom: gapAt(1) };
