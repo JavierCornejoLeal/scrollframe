@@ -1,11 +1,17 @@
 import { frameUrl, posterUrl, type SequenceManifest } from "@scrollframe/core";
 import type { Framework } from "./detect.js";
+import { planScaffold, type ScaffoldPlan } from "./scaffold.js";
 import { DEFAULT_FRAMES, DEFAULT_QUALITY, DEFAULT_WIDTHS, SCREENS, type GenerateOptions, type ScaffoldFlags } from "./options.js";
 
 /** One argument that reads the same in sh, zsh, cmd and PowerShell, or null when none would. */
 function quote(value: string): string | null {
   if (/^[A-Za-z0-9_./:+=-]+$/.test(value) || /^\d+(?:,\d+)+$/.test(value)) return value;
   return /^[A-Za-z0-9_./:@+,=~ \\-]+$/.test(value) && !value.endsWith("\\") ? `"${value}"` : null;
+}
+
+interface SetUp {
+  framework: Framework;
+  url: string;
 }
 
 /**
@@ -15,10 +21,18 @@ function quote(value: string): string | null {
 export function retryCommand(
   options: GenerateOptions,
   flags: ScaffoldFlags,
-  setUp: { framework: Framework; url: string } | null,
+  setUp: SetUp | null,
 ): string | null {
+  return commandFor({ ...options, force: true }, flags, setUp);
+}
+
+/** The command that does this without the editor, with --force only if it was given. null when it cannot be quoted. */
+export const ordinaryCommand = (options: GenerateOptions, flags: ScaffoldFlags) => commandFor(options, flags, null);
+
+function commandFor(options: GenerateOptions, flags: ScaffoldFlags, setUp: SetUp | null): string | null {
   const file = (path: string) => (path.startsWith("-") ? `./${path}` : path);
-  const args = [file(options.input), "--force"];
+  const args = [file(options.input)];
+  if (options.force) args.push("--force");
   for (const screen of SCREENS) {
     const video = options[screen];
     if (video !== undefined) args.push(`--${screen}`, file(video));
@@ -57,6 +71,29 @@ export function retryCommand(
 
   const quoted = args.map(quote);
   return quoted.includes(null) ? null : `npx @scrollframe/cli ${quoted.join(" ")}`;
+}
+
+/** How to set up later, for a run that only generated the frames. */
+function setUpLater(plan: ScaffoldPlan, options: GenerateOptions, flags: ScaffoldFlags): string {
+  if (plan.project === null) return "";
+  // A complete command only for a standard suggestion under --yes; anything else has to be asked.
+  const suggested = flags.yes ? planScaffold(plan.project, options, flags) : null;
+  const complete =
+    suggested?.framework && suggested.url && !suggested.doubts?.length
+      ? { framework: suggested.framework, url: suggested.url }
+      : null;
+  const command = retryCommand(plan.generate, flags, complete);
+  if (!command) return "To set it up, run the same command again in a terminal, without --yes and with --force.\n";
+  const how = complete ? "check that these values are right, then run" : "run this in a terminal, where it asks";
+  return `To set it up, ${how}:\n  ${command}\n`;
+}
+
+/** The last words of a run that only generated the frames; `options` are the ones it was given. */
+export function closeFramesOnly(plan: ScaffoldPlan, options: GenerateOptions, flags: ScaffoldFlags): string {
+  let why = "only the frames were generated.";
+  if (plan.project === null) why = "the project could not be read. Only the frames were generated.";
+  else if (flags.yes) why = "--yes alone only generates the frames.";
+  return `${setUpLater(plan, options, flags)}Not set up: ${why}\n`;
 }
 
 /** The URLs that show whether the frames are served: what the engine really requests. */

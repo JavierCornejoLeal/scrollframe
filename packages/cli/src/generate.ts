@@ -35,8 +35,10 @@ export interface GenerateResult {
 }
 
 type Log = (message: string) => void;
+/** Called after each frame is written, with how many are done and how many there will be. */
+type Progress = (done: number, total: number) => void;
 
-function run(
+export function run(
   bin: string,
   args: string[],
   started: (child: ChildProcess) => void = () => {},
@@ -101,13 +103,18 @@ const OWNED_ENTRIES = ["manifest.json", "mobile", "tablet", "desktop"];
 const OWNED_WITH_MANIFEST = ["large", ...[...OWNED_ENTRIES.slice(1), "large"].map((name) => `${name}-light`)];
 
 /** Validates the output folder and returns the scrollframe-owned entries it already contains. */
-async function checkOutput(out: string, force: boolean): Promise<string[]> {
+export async function findSequence(out: string): Promise<string[]> {
   if (existsSync(out) && !(await stat(out)).isDirectory()) {
     throw new UsageError(`Output path is not a folder: ${out}`);
   }
   const entries = existsSync(out) ? await readdir(out) : [];
   const sequence = entries.includes("manifest.json");
-  const owned = entries.filter((entry) => OWNED_ENTRIES.includes(entry) || (sequence && OWNED_WITH_MANIFEST.includes(entry)));
+  return entries.filter((entry) => OWNED_ENTRIES.includes(entry) || (sequence && OWNED_WITH_MANIFEST.includes(entry)));
+}
+
+/** The same, refusing to replace a sequence without --force. */
+async function checkOutput(out: string, force: boolean): Promise<string[]> {
+  const owned = await findSequence(out);
   if (owned.length > 0 && !force) {
     throw new UsageError(`${out} already contains a sequence. Use --force to overwrite it.`);
   }
@@ -205,7 +212,11 @@ interface RawFrame {
  */
 const ADAPTIVE_SOURCE_WIDTH = 3840;
 
-const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+const scaleTo = (width: number) => `scale='min(${width},iw)':-2:flags=lanczos`;
+/** The frames every adaptive set is planned and cut from. */
+export const ADAPTIVE_SCALE = scaleTo(ADAPTIVE_SOURCE_WIDTH);
+
+export const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** Only unwinds into the `finally` of generateSequence, which removes staging and re-raises the signal. */
 const interrupted = (signal: NodeJS.Signals): Error => new Error(`Interrupted by ${signal}.`);
@@ -275,6 +286,35 @@ async function* readPpm(stream: AsyncIterable<Buffer>): AsyncGenerator<RawFrame>
   }
 }
 
+/** Starts ffmpeg on `amount` frames of a video, given as they come instead of saved first: two minutes of 4K as PNG files would be gigabytes. */
+export function extractFrames(ffmpeg: string, input: string, filter: string, amount: number) {
+  const child = spawn(
+    ffmpeg,
+    [
+      "-hide_banner",
+      "-loglevel", "error",
+      "-i", input,
+      "-vf", filter,
+      "-frames:v", String(amount),
+      "-f", "image2pipe",
+      "-c:v", "ppm",
+      "-pix_fmt", "rgb24",
+      "pipe:1",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+  const ended = new Promise<{ code: number; stderr: string }>((resolve) => {
+    child.on("error", (error) => {
+      stderr += error.message;
+      resolve({ code: 1, stderr });
+    });
+    child.on("close", (code) => resolve({ code: code ?? 1, stderr }));
+  });
+  return { child, frames: readPpm(child.stdout), ended };
+}
+
 /** A screen's own video. The same file given for two screens is one source, extracted once. */
 interface Source {
   file: string;
@@ -295,7 +335,7 @@ interface Decoded extends Size {
  * sampling with them can come out a frame short, which sets sharing a frame count cannot afford.
  * null when ffmpeg cannot read it.
  */
-async function decode(
+export async function decode(
   ffmpeg: string,
   file: string,
   started: (child: ChildProcess) => void,
@@ -406,7 +446,31 @@ async function readSources(
   }
 }
 
-export async function generateSequence(options: GenerateOptions, log: Log = () => {}): Promise<GenerateResult> {
+/** Finds ffmpeg and reads what it says about a video. */
+export async function probeVideo(
+  input: string,
+  explicitFfmpeg?: string,
+  started?: (child: ChildProcess) => void,
+): Promise<{ ffmpeg: string; duration: number; rate: number | null }> {
+  const ffmpeg = resolveFfmpeg(explicitFfmpeg);
+  let probe: { code: number; stderr: string };
+  try {
+    probe = await run(ffmpeg, ["-hide_banner", "-i", input], started);
+  } catch {
+    // Only the automatic fallback can be explained by a blocked ffmpeg-static install.
+    const fellBack = !explicitFfmpeg && !process.env.FFMPEG_PATH;
+    throw new UsageError(ffmpegNotFoundMessage(ffmpeg, fellBack && bundledBinaryMissing()));
+  }
+  const duration = parseDuration(probe.stderr);
+  if (duration === null) throw new UsageError(`Could not read the video duration of ${input}.`);
+  return { ffmpeg, duration, rate: parseFrameRate(probe.stderr) };
+}
+
+export async function generateSequence(
+  options: GenerateOptions,
+  log: Log = () => {},
+  onProgress: Progress = () => {},
+): Promise<GenerateResult> {
   if (!existsSync(options.input)) throw new UsageError(`Video not found: ${options.input}`);
   const adaptive = options.auto?.sets === true;
   const mainPath = await realpath(options.input);
@@ -422,21 +486,9 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
     else sources.push({ file, path, screens: [screen] });
   }
   if (options.focus && !adaptive) throw new UsageError(FOCUS_WITH_WIDTHS);
-  const ffmpeg = resolveFfmpeg(options.ffmpeg);
-
-  let probe: { code: number; stderr: string };
-  try {
-    probe = await run(ffmpeg, ["-hide_banner", "-i", options.input]);
-  } catch {
-    // Only the automatic fallback can be explained by a blocked ffmpeg-static install.
-    const fellBack = !options.ffmpeg && !process.env.FFMPEG_PATH;
-    throw new UsageError(ffmpegNotFoundMessage(ffmpeg, fellBack && bundledBinaryMissing()));
-  }
-  const duration = parseDuration(probe.stderr);
-  if (duration === null) throw new UsageError(`Could not read the video duration of ${options.input}.`);
+  const { ffmpeg, duration, rate } = await probeVideo(options.input, options.ffmpeg);
 
   // Asking for more frames than the source has only duplicates frames (more bytes, no smoother motion).
-  const rate = parseFrameRate(probe.stderr);
   const available = availableFrames(duration, rate);
   const autoFrames = options.auto?.frames === true;
   const planned = autoFrames ? framesFor(duration, available) : Math.min(options.frames, available);
@@ -446,8 +498,7 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
   }
 
   const previous = await checkOutput(options.out, options.force);
-  const largest = adaptive ? ADAPTIVE_SOURCE_WIDTH : options.widths[2];
-  const scale = `scale='min(${largest},iw)':-2:flags=lanczos`;
+  const scale = adaptive ? ADAPTIVE_SCALE : scaleTo(options.widths[2]);
   const { read, sampling } = await readSources(
     sources,
     {
@@ -499,6 +550,9 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
       }
     };
 
+    // Every video gives the same number of frames.
+    const total = frames * (1 + sources.filter((source) => source.path !== mainPath).length);
+    let done = 0;
     const parallel = Math.max(2, Math.min(6, availableParallelism() - 1));
     /**
      * Extracts `amount` frames of a video and encodes each into the sets made from it. `first` gets the
@@ -511,41 +565,18 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
       into: () => Encoding[],
       first?: (frame: RawFrame) => Promise<void>,
     ): Promise<number> => {
-      // Streamed, not saved first: two minutes of 4K as PNG files would be gigabytes of temp files.
-      const child = spawn(
-        ffmpeg,
-        [
-          "-hide_banner",
-          "-loglevel", "error",
-          "-i", input,
-          "-vf", `${sampling},${scale}`,
-          "-frames:v", String(amount),
-          "-f", "image2pipe",
-          "-c:v", "ppm",
-          "-pix_fmt", "rgb24",
-          "pipe:1",
-        ],
-        { stdio: ["ignore", "pipe", "pipe"] },
-      );
+      const { child, frames: extracted, ended } = extractFrames(ffmpeg, input, `${sampling},${scale}`, amount);
       extracting = child;
       if (interruption.signal) child.kill();
-      let stderr = "";
-      child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-      const exited = new Promise<number>((resolve) => {
-        child.on("error", (error) => {
-          stderr += error.message;
-          resolve(1);
-        });
-        child.on("close", (code) => resolve(code ?? 1));
-      });
 
       const working = new Set<Promise<void>>();
       let failure: unknown;
       let count = 0;
       try {
-        for await (const frame of readPpm(child.stdout)) {
+        for await (const frame of extracted) {
           if (count === 0) await first?.(frame);
           const work = encode(frame, count++, into())
+            .then(() => onProgress(++done, total))
             .catch((error: unknown) => {
               failure ??= error;
             })
@@ -561,7 +592,8 @@ export async function generateSequence(options: GenerateOptions, log: Log = () =
       }
       if (interruption.signal) throw interrupted(interruption.signal);
       if (failure) throw failure;
-      if ((await exited) !== 0) throw new Error(`ffmpeg failed:\n${stderr}`);
+      const { code, stderr } = await ended;
+      if (code !== 0) throw new Error(`ffmpeg failed:\n${stderr}`);
       return count;
     };
 

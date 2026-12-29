@@ -163,6 +163,7 @@ It is careful with your project:
 
 ```
 scrollframe <video> [options]
+scrollframe edit <video> [options]   Choose the crops on the video, in a page on your computer
 
       --mobile <video>    Another video for phones, used whole (default: a crop of <video>)
       --tablet <video>    The same for tablets
@@ -211,6 +212,17 @@ npx @scrollframe/cli hero.mp4 --focus 70%,60%
 - To find the percentage, pause the video and look at how far across the frame the subject is: halfway is `50%`, three quarters of the way to the right is `75%`.
 - The crops, their light sets and their posters are centred on that point, moved just enough to stay inside the video. Their size does not change, and one position serves the whole video.
 - Desktop frames and videos given with `--mobile` or `--tablet` are used whole and ignore it. It cannot be combined with `--widths`, whose sizes are not cropped.
+
+Or choose it on the video. `edit` opens a page on your computer with what a phone and a tablet will show:
+
+```bash
+npx @scrollframe/cli edit hero.mp4
+```
+
+- Drag the frame of each screen, or move it with the arrow keys. It starts where it finds most detail; that is only a suggestion, so check it.
+- **Generate** writes the frames into your project, the same ones `--focus` gives, and the terminal prints that command. It can also save the cropped videos, `hero-phone.mp4` and `hero-tablet.mp4`, next to yours.
+- It asks before replacing anything, does not set up the project, and nothing leaves your computer. Close the page or press Ctrl+C to finish.
+- It takes `--focus` (to start there), `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`.
 
 If you also have the scene filmed or edited for other screens, give each its own video. Both flags are optional:
 

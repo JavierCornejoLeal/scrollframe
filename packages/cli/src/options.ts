@@ -4,12 +4,17 @@ import type { FrameSet, SequenceManifest } from "@scrollframe/core";
 import type { Framework } from "./detect.js";
 
 export const HELP = `Usage: scrollframe <video> [options]
+       scrollframe edit <video> [options]
 
 Extracts optimized WebP frames (mobile, tablet, desktop) and a manifest.json,
 from one video for every screen or, with --mobile and --tablet, one per screen.
 In a terminal it also suggests how to set up your project (Next.js, React,
 Angular, Vue or plain HTML): you confirm or correct the framework, the folder
 and the URL, and it installs the package and writes the component.
+
+\`edit\` opens a page on this computer to choose what phones and tablets see and
+make the frames from there, and cropped videos too. It takes the options for the
+frames, except --mobile, --tablet and --widths, and does not set up the project.
 
 Options:
       --mobile <video>    Another video for phones, used whole (default: a crop of <video>)
@@ -139,31 +144,40 @@ export function parseCliArgs(argv: string[]): GenerateOptions | "help" {
   return parsed === "help" ? parsed : parsed.generate;
 }
 
+const OPTIONS = {
+  mobile: { type: "string" },
+  tablet: { type: "string" },
+  focus: { type: "string" },
+  out: { type: "string", short: "o", default: "public/sequence" },
+  "base-url": { type: "string", short: "b" },
+  frames: { type: "string", short: "f" },
+  quality: { type: "string", short: "q" },
+  widths: { type: "string", short: "w" },
+  lossless: { type: "boolean", default: false },
+  ffmpeg: { type: "string" },
+  force: { type: "boolean", default: false },
+  yes: { type: "boolean", short: "y", default: false },
+  framework: { type: "string" },
+  name: { type: "string" },
+  "no-install": { type: "boolean", default: false },
+  "no-light-sets": { type: "boolean", default: false },
+  help: { type: "boolean", short: "h", default: false },
+} as const;
+
+/** `edit <video>` opens the editor. Alone, `edit` is a video of that name, as it always was. */
+export function isEditCommand(argv: string[]): boolean {
+  if (argv[0] !== "edit") return false;
+  // Not strict: a wrong option is reported later, with the rest of the command read the same way.
+  return parseArgs({ args: argv.slice(1), allowPositionals: true, strict: false, options: OPTIONS }).positionals.length > 0;
+}
+
 /** Frame options plus the project set-up flags. */
 export function parseCommandLine(argv: string[]): { generate: GenerateOptions; scaffold: ScaffoldFlags } | "help" {
   const { values, positionals, tokens } = parseArgs({
     args: argv,
     allowPositionals: true,
     tokens: true,
-    options: {
-      mobile: { type: "string" },
-      tablet: { type: "string" },
-      focus: { type: "string" },
-      out: { type: "string", short: "o", default: "public/sequence" },
-      "base-url": { type: "string", short: "b" },
-      frames: { type: "string", short: "f" },
-      quality: { type: "string", short: "q" },
-      widths: { type: "string", short: "w" },
-      lossless: { type: "boolean", default: false },
-      ffmpeg: { type: "string" },
-      force: { type: "boolean", default: false },
-      yes: { type: "boolean", short: "y", default: false },
-      framework: { type: "string" },
-      name: { type: "string" },
-      "no-install": { type: "boolean", default: false },
-      "no-light-sets": { type: "boolean", default: false },
-      help: { type: "boolean", short: "h", default: false },
-    },
+    options: OPTIONS,
   });
 
   if (values.help) return "help";

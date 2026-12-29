@@ -1,14 +1,16 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { checkDelivery, retryCommand } from "./closing.js";
+import { openBrowser } from "./browser.js";
+import { checkDelivery, closeFramesOnly, retryCommand } from "./closing.js";
 import { decide } from "./decide.js";
 import { detectProject, type ProjectInfo } from "./detect.js";
+import { runEditor } from "./editor.js";
 import { readText } from "./files.js";
 import { generateSequence } from "./generate.js";
 import { spawnCommand } from "./install.js";
 import { createPrompter } from "./prompt.js";
 import type { SequenceManifest } from "@scrollframe/core";
-import { HELP, UsageError, parseCommandLine, type GenerateOptions, type ScaffoldFlags } from "./options.js";
+import { HELP, UsageError, isEditCommand, parseCommandLine, type GenerateOptions, type ScaffoldFlags } from "./options.js";
 import { flagUrl, formatPlan, framesOnlyPlan, planScaffold, setupHint, withoutSetup, type ScaffoldPlan } from "./scaffold.js";
 
 export interface CliIO {
@@ -34,6 +36,8 @@ export interface RunDeps {
   detect: typeof detectProject;
   /** Runs a command in `cwd` with the output shown; rejects when it fails. */
   runCommand(command: string, args: string[], cwd: string): Promise<void>;
+  /** Opens an address in the person's browser; rejects when it cannot. */
+  openBrowser(url: string): Promise<void>;
 }
 
 function defaultDeps(io: CliIO): Omit<RunDeps, "ask"> {
@@ -43,6 +47,7 @@ function defaultDeps(io: CliIO): Omit<RunDeps, "ask"> {
     generate: generateSequence,
     detect: detectProject,
     runCommand: spawnCommand,
+    openBrowser,
   };
 }
 
@@ -74,8 +79,9 @@ export async function runCli(argv: string[], io: CliIO, overrides: Partial<RunDe
   const deps: RunDeps = { ...defaultDeps(io), ...overrides };
   const ask = overrides.ask ?? prompter.ask;
   let parsed: ReturnType<typeof parseCommandLine>;
+  const editing = isEditCommand(argv);
   try {
-    parsed = parseCommandLine(argv);
+    parsed = parseCommandLine(editing ? argv.slice(1) : argv);
   } catch (error) {
     io.stderr.write(`${(error as Error).message}\n\n${HELP}`);
     return 2;
@@ -89,6 +95,7 @@ export async function runCli(argv: string[], io: CliIO, overrides: Partial<RunDe
   if (options.lossless) {
     io.stderr.write("Warning: --lossless frames are several times heavier and will hurt LCP.\n");
   }
+  if (editing) return runEditor(options, flags, io, deps);
 
   // Without a person to ask and without --yes: exactly what the CLI always did, plus a hint.
   if (!flags.yes && !deps.interactive) {
@@ -201,21 +208,6 @@ interface Invocation {
   deps: RunDeps;
 }
 
-/** How to set up later, for a run that only generated the frames. */
-function setUpLater(plan: ScaffoldPlan, { options, flags }: Invocation): string {
-  if (plan.project === null) return "";
-  // A complete command only for a standard suggestion under --yes; anything else has to be asked.
-  const suggested = flags.yes ? planScaffold(plan.project, options, flags) : null;
-  const complete =
-    suggested?.framework && suggested.url && !suggested.doubts?.length
-      ? { framework: suggested.framework, url: suggested.url }
-      : null;
-  const command = retryCommand(plan.generate, flags, complete);
-  if (!command) return "To set it up, run the same command again in a terminal, without --yes and with --force.\n";
-  const how = complete ? "check that these values are right, then run" : "run this in a terminal, where it asks";
-  return `To set it up, ${how}:\n  ${command}\n`;
-}
-
 /** Runs the confirmed plan. The last line it prints comes from what happened, not from the plan. */
 async function execute(plan: ScaffoldPlan, invocation: Invocation): Promise<number> {
   const { flags, io, deps } = invocation;
@@ -225,10 +217,7 @@ async function execute(plan: ScaffoldPlan, invocation: Invocation): Promise<numb
   if (!result.ok) return result.exitCode;
 
   if (plan.framework === null) {
-    write(setUpLater(plan, invocation));
-    if (plan.project === null) write("Not set up: the project could not be read. Only the frames were generated.\n");
-    else if (flags.yes) write("Not set up: --yes alone only generates the frames.\n");
-    else write("Not set up: only the frames were generated.\n");
+    write(closeFramesOnly(plan, invocation.options, flags));
     return 0;
   }
 

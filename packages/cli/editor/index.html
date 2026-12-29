@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crop editor</title>
+<link rel="icon" href="frames/0.jpg">
+<link rel="stylesheet" href="style.css">
+<script src="editor.js" type="module"></script>
+</head>
+<body>
+<header>
+  <h1 id="video">Crop editor</h1>
+  <span>Choose what phones and tablets see. Desktop keeps the whole video.</span>
+</header>
+<main id="main" hidden>
+  <div class="left">
+    <div class="stage" id="stage">
+      <canvas id="whole" role="img" aria-label="The whole video"></canvas>
+      <i class="shade" id="before"></i>
+      <i class="shade" id="after"></i>
+      <div class="frame" id="frame" role="slider" aria-valuenow="50" tabindex="0"><b id="tag"></b></div>
+    </div>
+    <div class="time">
+      <button type="button" id="play">Play</button>
+      <input type="range" id="position" min="0" value="0" aria-label="Position in the video">
+    </div>
+    <div class="row">
+      <button type="button" id="suggested">Suggested</button>
+      <button type="button" id="centre">Centre</button>
+      <p class="hint">Choose a screen, then drag its frame or use the arrow keys.</p>
+    </div>
+  </div>
+  <fieldset class="results" aria-label="What each screen shows">
+    <button type="button" class="result mobile" data-screen="mobile">
+      <span><i class="dot"></i>Phone</span><small hidden>Uses the whole video</small>
+      <canvas aria-hidden="true"></canvas>
+    </button>
+    <button type="button" class="result tablet" data-screen="tablet">
+      <span><i class="dot"></i>Tablet</span><small hidden>Uses the whole video</small>
+      <canvas aria-hidden="true"></canvas>
+    </button>
+  </fieldset>
+</main>
+<footer id="footer" hidden>
+  <label class="check">
+    <input type="checkbox" id="videos">
+    <span>Also save the cropped videos<small id="names"></small></span>
+  </label>
+  <button type="button" id="generate">Generate</button>
+  <p class="status"><span id="status" role="status"></span> <span id="doing"></span> <button type="button" id="replace" hidden>Replace</button></p>
+</footer>
+<noscript><p class="hint">This page needs JavaScript.</p></noscript>
+</body>
+</html>
