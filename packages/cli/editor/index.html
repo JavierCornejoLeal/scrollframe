@@ -11,7 +11,7 @@
 <body>
 <header>
   <h1 id="video">Crop editor</h1>
-  <span>Choose what phones and tablets see. Desktop keeps the whole video.</span>
+  <span>Choose a screen and move its frame. Desktop keeps the whole video.</span>
 </header>
 <main id="main" hidden>
   <div class="left">
@@ -25,13 +25,19 @@
       <button type="button" id="play">Play</button>
       <input type="range" id="position" min="0" value="0" aria-label="Position in the video">
     </div>
-    <div class="row">
-      <button type="button" id="suggested">Suggested</button>
-      <button type="button" id="centre">Centre</button>
-      <p class="hint">Choose a screen, then drag its frame or use the arrow keys.</p>
-    </div>
+    <fieldset class="tools" id="tools">
+      <div class="move">
+        <button type="button" id="suggested">Suggested</button>
+        <button type="button" id="centre">Centre</button>
+        <label class="check"><input type="checkbox" id="move"><span>Move while scrolling</span></label>
+        <fieldset class="ends" id="ends" aria-label="Position to adjust" hidden>
+          <button type="button" id="start">Start</button><button type="button" id="end">End</button>
+        </fieldset>
+      </div>
+      <label class="zoom" id="zoomer"><span>Zoom out <b id="zoomed"></b></span><input type="range" id="zoom" min="0" step="1"></label>
+      <p class="hint" id="nozoom" hidden>No zoom out here, it would show at the edges<span id="instead">: try Move while scrolling</span>.</p>
+    </fieldset>
   </div>
-  <div class="right">
   <fieldset class="results" aria-label="What each screen shows">
     <button type="button" class="result mobile" data-screen="mobile">
       <span><i class="dot"></i>Phone</span><small hidden>Uses the whole video</small>
@@ -42,25 +48,14 @@
       <canvas aria-hidden="true"></canvas>
     </button>
   </fieldset>
-  <fieldset class="tools" id="tools">
-    <div class="move">
-      <label class="check"><input type="checkbox" id="move"><span>Move while scrolling</span></label>
-      <fieldset class="ends" id="ends" aria-label="Position to adjust" hidden>
-        <button type="button" id="start">Start</button><button type="button" id="end">End</button>
-      </fieldset>
-    </div>
-    <label class="zoom" id="zoomer"><span>Zoom out <b id="zoomed"></b></span><input type="range" id="zoom" min="0" step="1"></label>
-    <p class="hint" id="nozoom" hidden>No zoom out here, it would show at the edges<span id="instead">: try Move while scrolling</span>.</p>
-  </fieldset>
-  </div>
 </main>
 <footer id="footer" hidden>
   <label class="check">
     <input type="checkbox" id="videos">
     <span>Also save the cropped videos<small id="names"></small></span>
   </label>
-  <button type="button" id="generate">Generate</button>
   <p class="status"><span id="status" role="status"></span> <span id="doing"></span> <button type="button" id="replace" hidden>Replace</button></p>
+  <button type="button" id="generate">Generate</button>
 </footer>
 <noscript><p class="hint">This page needs JavaScript.</p></noscript>
 </body>

@@ -236,3 +236,22 @@ test("on a phone it fits and moves with a finger, and asks before replacing", as
   await expect(again.getByRole("button", { name: "Generate" })).toBeDisabled();
   await again.close();
 });
+
+test("everything fits in the window of a computer, without scrolling", async ({ page }) => {
+  await open(page);
+  const overflow = () => page.evaluate(() => [document.documentElement.scrollHeight - innerHeight, document.documentElement.scrollWidth - innerWidth]);
+  const fits = async () => {
+    for (const [width, height] of [[1920, 960], [1440, 740], [1280, 640], [1024, 600]]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(overflow).toEqual([0, 0]);
+      await expect(page.getByRole("button", { name: "Generate" })).toBeInViewport({ ratio: 1 });
+    }
+  };
+  await page.getByLabel("Move while scrolling").check();
+  await fits();
+  // Also with the longest message, once there are frames and videos.
+  await page.getByLabel(/Also save/).check();
+  await page.getByRole("button", { name: "Generate" }).click();
+  await expect(page.getByRole("status")).toContainText("the two videos are next to clip.mp4", { timeout: 60_000 });
+  await fits();
+});
