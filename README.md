@@ -401,6 +401,8 @@ The `scroll-demo-video` artifact of each run is a recording of the scroll throug
 
 Releases use [Changesets](https://github.com/changesets/changesets): run `pnpm changeset` and merge to `main`. The release workflow opens a "chore: version packages" PR; merging it starts the publish job, which waits for the owner's approval on the protected `npm` environment before publishing to npm (requires the `NPM_TOKEN` secret). If that release run fails (for example a CI job never got a runner), run the Release workflow by hand on `main` (Actions → Release → Run workflow, or `gh workflow run release.yml --ref main`): the package names and versions must match the latest merged Changesets PR on `main`. Only unpublished versions are retried, after the same CI and approval. Registry errors other than a missing version stop the retry.
 
+After publishing, the workflow creates one GitHub release for the version, `Scrollframe <version>` with the tag `v<version>`; each npm package also gets its own git tag. The text comes from `docs/releases/<version>.md` if you wrote one, or else from the package changelogs. If only this last job fails, the packages are already on npm: re-run that job. How to write the notes, preview them or redo a past release: [docs/releases/README.md](docs/releases/README.md).
+
 ## License
 
 MIT

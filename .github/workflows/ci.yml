@@ -81,6 +81,8 @@ jobs:
       - run: pnpm coverage
       # The benchmark regression gate's generator, checks and summary (no browser needed).
       - run: node --test e2e/scripts/benchmark-baseline.test.mjs
+      # The scripts behind the release workflow (no GitHub or npm access needed).
+      - run: node --test .github/scripts/release-notes.test.mjs .github/scripts/release-retry.test.mjs
       # The size check never builds: it measures what `pnpm build` just wrote.
       - run: pnpm build
       - run: pnpm size
