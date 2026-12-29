@@ -13,6 +13,7 @@ import { HELP, generateSequence, parseCliArgs, resolveFfmpeg, runCli, type Gener
 const ffmpeg = resolveFfmpeg();
 const hasFfmpeg = spawnSync(ffmpeg, ["-version"]).status === 0;
 const scratch = mkdtempSync(join(tmpdir(), "scrollframe-edit-"));
+sharp.cache(false); // it keeps the files it read open, and Windows cannot replace or remove those
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const at = (...names: string[]) => join(scratch, ...names);
 const posixIt = it.skipIf(process.platform === "win32");
@@ -533,7 +534,8 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       expect(await cli.generate(ask)).toMatch(/^Done/);
       expect(await cli.end()).toBe(0);
       const command = /The same frames from the terminal:\n {2}npx @scrollframe\/cli (.*)\n/.exec(cli.out.stdout)![1]!;
-      expect(command).toBe(`${at("sky.mp4")} --force --focus "26-74,40" --zoom-out 15,5 --frames 6 -o ${at("zoomed")} --base-url /s`);
+      const quoted = (path: string) => (process.platform === "win32" ? `"${path}"` : path);
+      expect(command).toBe(`${quoted(at("sky.mp4"))} --force --focus "26-74,40" --zoom-out 15,5 --frames 6 -o ${quoted(at("zoomed"))} --base-url /s`);
       const made = files(at("zoomed"));
       let stdout = "";
       const again = [at("sky.mp4"), "--force", "--focus", "26-74,40", "--zoom-out", "15,5", "--frames", "6", "-o", at("zoomed-again"), "--base-url", "/s"];
@@ -670,7 +672,7 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       expect(JSON.parse(readFileSync(manifest, "utf8"))).toMatchObject({ frameCount: 5, blockOverscroll: true });
       const replaced = files(out);
       expect(await cli.generate({ focus: { mobile: 20, tablet: 20 } })).toMatch(/^Done/);
-      await until(() => files(out)["mobile/poster.webp"] !== replaced["mobile/poster.webp"]);
+      await until(() => files(out)[join("mobile", "poster.webp")] !== replaced[join("mobile", "poster.webp")]);
       expect(await cli.end()).toBe(0);
 
       const forced = await edit([video, "-o", out, "-f", "4", "--force"]);

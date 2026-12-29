@@ -133,6 +133,16 @@ export async function checkOutside(out: string, videos: string[]): Promise<void>
   }
 }
 
+/**
+ * The outermost folder that has to be made for `out`, or null when it exists. Not what mkdir returns:
+ * on Windows that is a `\\\\?\\` path, which cannot be compared with others.
+ */
+function firstMissing(out: string): string | null {
+  let missing: string | null = null;
+  for (let folder = resolve(out); !existsSync(folder) && folder !== dirname(folder); folder = dirname(folder)) missing = folder;
+  return missing;
+}
+
 /** Removes the folders this run made for the output, from `out` up to `first`, as long as they are empty. */
 async function removeEmpty(out: string, first: string): Promise<void> {
   const top = resolve(first);
@@ -627,7 +637,8 @@ export async function generateSequence(
   const own: Partial<Record<Screen, Size>> = {};
   for (const [source, decoded] of read) for (const screen of source.screens) own[screen] = decoded;
   const zooms = await limitZooms(options, { ffmpeg, duration, rate }, measured, log);
-  const firstMade = await mkdir(options.out, { recursive: true });
+  const firstMade = firstMissing(options.out);
+  await mkdir(options.out, { recursive: true });
   // Everything is written here first, so a failure never leaves a half-replaced sequence.
   const staging = await mkdtemp(join(options.out, ".scrollframe-new-"));
   let extracting: ChildProcess | null = null;

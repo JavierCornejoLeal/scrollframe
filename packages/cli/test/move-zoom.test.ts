@@ -12,6 +12,7 @@ import { HELP, UsageError, generateSequence, parseCliArgs, resolveFfmpeg, runCli
 const ffmpeg = resolveFfmpeg();
 const hasFfmpeg = spawnSync(ffmpeg, ["-version"]).status === 0;
 const scratch = mkdtempSync(join(tmpdir(), "scrollframe-move-zoom-"));
+sharp.cache(false); // it keeps the files it read open, and Windows cannot replace or remove those
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const at = (...names: string[]) => join(scratch, ...names);
 const options = (...argv: string[]) => parseCliArgs(["a.mp4", ...argv]) as GenerateOptions;
