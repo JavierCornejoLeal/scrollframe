@@ -77,7 +77,7 @@ Give any element inside the sequence the stretch of the scroll where it should b
 
 - `sf-from` and `sf-to` take a percentage (`"30%"`) or a number from 0 to 1 (`".3"`). Leave one out to start at the beginning or stay until the end.
 - By default a text comes up with the page, stops in its place and leaves through the top. For the whole way from bottom to top, give it a stretch of about one and a half screens; in a shorter one it fades in nearer to its place. One that ends at `50%` never overlaps one that starts there.
-- You decide where they go and how they look. To place several in the same spot, give them the same position in your CSS.
+- You decide where they go and how they look. Place them with `top` (such as `top: 70svh`) and margins or padding, and give several the same `top` to put them in the same spot. Leave their `position` alone: with `absolute` they scroll away with the page and are never seen.
 - Hidden texts take no clicks and stay available to screen readers. A hidden text with a link or button shows itself when that control gets keyboard focus.
 - With reduced motion they switch without moving, whatever the effect, and they keep working when only the poster is shown.
 
