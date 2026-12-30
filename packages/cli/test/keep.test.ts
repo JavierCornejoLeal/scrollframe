@@ -189,6 +189,7 @@ describe.skipIf(!hasFfmpeg)("what is not Scrollframe's in the output", () => {
         "real/large/frame-0000.webp": "old",
         "real/large/desktop.ini": "litter",
         "real/mobile/.DS_Store": "litter",
+        "real/mobile/._frame-0000.webp": "litter", // macOS on exFAT and network drives
         "real/tablet/thumbs.db": "litter",
       });
       const before = tree("real");
