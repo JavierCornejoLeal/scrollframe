@@ -14,9 +14,10 @@ Branch fix/keep-user-folders from origin/main (0.11.0). Risk: item 1 (it decides
 
 ## Tasks
 - [x] T1 S1–S7 with tests, HELP, README, changeset · worker
-- [ ] T2 S1–S7 Check, review, PR · parent
+- [x] T2 S1–S7 Check, review, PR · parent
 
 ## Log
 - L1: quotes in S1. Found by the 1.0.0 surface review, by reading `OWNED_ENTRIES` in generate.ts; not reproduced yet: T1 starts by reproducing it.
 - L2: Reproduced on 0.11.0 with `-o public --force`: public/mobile/photo.jpg deleted, a web app's public/manifest.json overwritten, both with exit 0. T1 by a worker: RED 26 of 27, GREEN 664 CLI tests; 11 of 12 ordinary runs identical to origin/main, the 12th only in HELP.
 - L3: Branches of PR #82 and #83 merged in, so that one CI run checks the three fixes of 0.11.1 while GitHub Actions is recovering.
+- L4: Native review approved. From its findings: frame-like images in `large` or a `-light` folder without a sequence's manifest are the user's again, as in 0.11.0. Left as it is: a manifest that cannot be read is said not to be Scrollframe's, without the reason; it stops safely.

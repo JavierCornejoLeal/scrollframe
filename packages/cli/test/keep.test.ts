@@ -179,6 +179,14 @@ describe.skipIf(!hasFfmpeg)("what is not Scrollframe's in the output", () => {
     });
   });
 
+  it("images named like frames are the user's in the newer names, unless a manifest says otherwise", async () => {
+    put({ "loose/large/frame-0001.webp": "mine", "loose/desktop-light/frame-0001.webp": "mine too" });
+    expect(await cli(tall, "-o", at("loose"), "-f", "4", "--force")).toMatchObject({ code: 0, stderr: "" });
+    expect(readFileSync(at("loose/large/frame-0001.webp"), "utf8")).toBe("mine");
+    put({ "loose-needed/desktop-light/frame-0001.webp": "mine" });
+    await refused("loose-needed", takenByOther("loose-needed/desktop-light"));
+  });
+
   describe("does not stop a real sequence from being replaced", () => {
     it("whole, with old sets, litter and a manifest edited by hand", async () => {
       const { manifest } = await generateSequence(parseCliArgs([wide, "-o", at("real"), "-f", "4"]) as GenerateOptions);

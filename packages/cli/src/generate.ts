@@ -173,7 +173,12 @@ async function whoseIs(out: string, name: string): Promise<Entry | null> {
 
 async function entriesOf(out: string): Promise<Entry[]> {
   if (existsSync(out) && !(await stat(out)).isDirectory()) throw new UsageError(`Output path is not a folder: ${out}`);
-  return (await Promise.all(NAMES.map((name) => whoseIs(out, name)))).filter((entry) => entry !== null);
+  const entries = (await Promise.all(NAMES.map((name) => whoseIs(out, name)))).filter((entry) => entry !== null);
+  // Other programs export images named like frames too. Every version that made the newer folders also wrote a manifest.
+  if (!entries.some(({ name, whose }) => name === "manifest.json" && whose === "sequence")) {
+    for (const entry of entries) if (entry.whose === "sequence" && !OWNED_ENTRIES.includes(entry.name)) entry.whose = "user";
+  }
+  return entries;
 }
 
 /** The entries of a sequence that `out` already contains. */
