@@ -35,7 +35,8 @@ Options:
       --lossless          Lossless WebP (much heavier, hurts LCP; not recommended)
       --ffmpeg <path>     ffmpeg binary (default: FFMPEG_PATH, bundled ffmpeg-static, then PATH)
       --force             Overwrite a non-empty output folder
-  -y, --yes               Do not ask: only frames, or set up with --framework, -o and --base-url
+  -y, --yes               Do not ask about the project: only frames, or set up with --framework,
+                          -o and --base-url
       --no-light-sets     Do not add the lighter sets (0.6 of each size) that the player
                           uses only on a slow connection (Chrome/Android report it)
       --framework <name>  next, react, angular, vue or html (instead of the suggestion)

@@ -63,7 +63,7 @@ export function run(
  * Where ffmpeg-static says its binary is, or null when the package is missing or the platform
  * is unsupported. The path is returned even if its install script never downloaded the binary.
  */
-function bundledFfmpegPath(): string | null {
+export function bundledFfmpegPath(): string | null {
   try {
     return (createRequire(import.meta.url)("ffmpeg-static") as string | null) ?? null;
   } catch {
@@ -89,17 +89,36 @@ function bundledBinaryMissing(): boolean {
   return bundled !== null && !existsSync(bundled);
 }
 
-export function ffmpegNotFoundMessage(ffmpeg: string, bundledBinaryBlocked: boolean): string {
+/** The ways to get an ffmpeg by hand. `command` is what follows `scrollframe` in the one to copy. */
+export const otherFfmpegs = (command: string) =>
+  [
+    // A second package gives npx another cache entry: the blocked run left one without the binary.
+    `  npx --allow-scripts=ffmpeg-static -p "@scrollframe/cli" -p ffmpeg-static scrollframe ${command}`,
+    "  npm install-scripts approve ffmpeg-static && npm rebuild ffmpeg-static   (installed in a project)",
+    "  install ffmpeg on your system, or pass --ffmpeg <path>",
+  ].join("\n");
+
+export function ffmpegNotFoundMessage(ffmpeg: string, bundledBinaryBlocked: boolean, command = "<video>"): string {
   if (!bundledBinaryBlocked) return `ffmpeg not found ("${ffmpeg}"). Install ffmpeg or pass --ffmpeg <path>.`;
   return [
     "ffmpeg not found. The ffmpeg bundled with scrollframe (ffmpeg-static) was not downloaded, usually because",
     "its install script was blocked (npm 12+ blocks dependency install scripts by default). Fix it with one of:",
     "",
-    // A second package gives npx another cache entry: the blocked run left one without the binary.
-    '  npx --allow-scripts=ffmpeg-static -p "@scrollframe/cli" -p ffmpeg-static scrollframe <video>',
-    "  npm install-scripts approve ffmpeg-static && npm rebuild ffmpeg-static   (installed in a project)",
-    "  install ffmpeg on your system, or pass --ffmpeg <path>",
+    otherFfmpegs(command),
   ].join("\n");
+}
+
+/** ffmpeg could not be started. The CLI, which knows what was typed, says it with `messageFor`. */
+export class FfmpegNotFound extends UsageError {
+  constructor(
+    private readonly ffmpeg: string,
+    private readonly blocked: boolean,
+  ) {
+    super(ffmpegNotFoundMessage(ffmpeg, blocked));
+  }
+  messageFor(command: string): string {
+    return ffmpegNotFoundMessage(this.ffmpeg, this.blocked, command);
+  }
 }
 
 const OWNED_ENTRIES = ["manifest.json", "mobile", "tablet", "desktop"];
@@ -276,7 +295,7 @@ interface Interruption {
  * still being encoded on other threads, which can write into it afterwards; the caller removes it
  * once nothing writes any more, then re-raises the signal. A second signal acts at once.
  */
-function watchInterrupts(child: () => ChildProcess | null): Interruption {
+export function watchInterrupts(child: () => ChildProcess | null): Interruption {
   let received: NodeJS.Signals | null = null;
   const stop = () => {
     for (const signal of INTERRUPTS) process.off(signal, interrupt);
@@ -502,7 +521,7 @@ export async function probeVideo(
   } catch {
     // Only the automatic fallback can be explained by a blocked ffmpeg-static install.
     const fellBack = !explicitFfmpeg && !process.env.FFMPEG_PATH;
-    throw new UsageError(ffmpegNotFoundMessage(ffmpeg, fellBack && bundledBinaryMissing()));
+    throw new FfmpegNotFound(ffmpeg, fellBack && bundledBinaryMissing());
   }
   const duration = parseDuration(probe.stderr);
   if (duration === null) throw new UsageError(`Could not read the video duration of ${input}.`);

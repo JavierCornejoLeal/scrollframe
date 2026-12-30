@@ -180,7 +180,8 @@ scrollframe edit <video> [options]   Choose the crops on the video, in a page on
       --lossless          Lossless WebP (much heavier, hurts LCP; not recommended)
       --ffmpeg <path>     ffmpeg binary (default: FFMPEG_PATH, bundled ffmpeg-static, then PATH)
       --force             Overwrite a non-empty output folder
-  -y, --yes               Do not ask: only frames, or set up with --framework, -o and --base-url
+  -y, --yes               Do not ask about the project: only frames, or set up with --framework,
+                          -o and --base-url
       --no-light-sets     Do not add the lighter sets (0.6 of each size) that the player
                           uses only on a slow connection (Chrome/Android report it)
       --framework <name>  next, react, angular, vue or html (instead of the suggestion)
@@ -259,13 +260,18 @@ npx @scrollframe/cli hero.mp4 --mobile hero-mobile.mp4 --tablet hero-tablet.mp4
 
 ### ffmpeg
 
-scrollframe bundles ffmpeg through [`ffmpeg-static`](https://github.com/eugeneware/ffmpeg-static), which downloads the binary in its install script. npm 12 and later block dependency install scripts by default, so the binary is missing and the CLI stops with the fix. Allow that one script:
+scrollframe reads videos with ffmpeg. If it is not on your computer, which is usual with npm 12 and later, the first run asks:
+
+```
+Scrollframe reads videos with ffmpeg, which is not on this computer: npm blocked its download.
+Download it now from github.com/eugeneware/ffmpeg-static? (Y/n)
+```
+
+Press Enter: it downloads it once and carries on. Nothing is downloaded without that answer, and your npm configuration does not change.
+
+Without a terminal (CI, scripts) it does not ask: it stops and prints the command to use. For a project, allow the install script of [`ffmpeg-static`](https://github.com/eugeneware/ffmpeg-static):
 
 ```bash
-# One-off run
-npx --allow-scripts=ffmpeg-static -p "@scrollframe/cli" -p ffmpeg-static scrollframe hero.mp4
-
-# Installed in a project
 npm install-scripts approve ffmpeg-static && npm rebuild ffmpeg-static
 ```
 
@@ -425,7 +431,7 @@ Every pull request and push to `main` runs:
 | `quality` | Biome lint, coverage floors, build and size budgets on Node 24 (Linux) |
 | `package` | The packed tarballs pass `publint` and `arethetypeswrong` |
 | `cli e2e` | The tarballs install with plain npm on Linux (Node 20/22/24), macOS and Windows, and the CLI turns a synthetic ffmpeg video into a valid sequence |
-| `cli e2e (npm 12, …)` | With install scripts blocked and no ffmpeg on PATH, the CLI explains the missing binary, and both documented fixes work |
+| `cli e2e (npm 12, …)` | With install scripts blocked and no ffmpeg on PATH, the CLI explains the missing binary, also for `edit`, and the commands it prints work |
 | `browser e2e` | A React app built from the tarballs scrubs the right frame for each scroll position in Chromium, Firefox and WebKit, loads only the set for the viewport, loads late, retries failed frames, respects reduced motion and causes no layout shift |
 | `CI passed` | Required check on `main`. Every job above must pass except the two advisory macOS jobs, which are required only during release verification. |
 

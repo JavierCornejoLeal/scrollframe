@@ -7,8 +7,15 @@ export interface Prompter {
   close(): void;
 }
 
-/** One readline for all the questions: a new one per question would lose lines typed or pasted ahead. */
-export function createPrompter(input: NodeJS.ReadableStream | undefined, output: NodeJS.WritableStream): Prompter {
+/**
+ * One readline for all the questions: a new one per question would lose lines typed or pasted ahead.
+ * While it is open the terminal sends no signal for Ctrl+C: `interrupted` is called instead.
+ */
+export function createPrompter(
+  input: NodeJS.ReadableStream | undefined,
+  output: NodeJS.WritableStream,
+  interrupted: () => void = () => {},
+): Prompter {
   let rl: Interface | null = null;
   let ended = false;
   const typed: string[] = [];
@@ -32,7 +39,10 @@ export function createPrompter(input: NodeJS.ReadableStream | undefined, output:
           if (waiting) output.write("\n"); // Ctrl+C and Ctrl+D leave the cursor after the question.
           answer(null);
         });
-        rl.on("SIGINT", () => rl?.close());
+        rl.on("SIGINT", () => {
+          rl?.close();
+          interrupted();
+        });
       }
       if (typed.length > 0) {
         output.write(question);

@@ -3,7 +3,7 @@
 //
 //   TARBALLS=<dir> node --test e2e/blocked-scripts.test.mjs
 import assert from "node:assert/strict";
-import { execSync, spawnSync } from "node:child_process";
+import { execSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -19,13 +19,15 @@ const tgz = (name) => {
 };
 
 const FIXES = [
-  'npx --allow-scripts=ffmpeg-static -p "@scrollframe/cli" -p ffmpeg-static scrollframe <video>',
+  'npx --allow-scripts=ffmpeg-static -p "@scrollframe/cli" -p ffmpeg-static scrollframe clip.mp4',
   "npm install-scripts approve ffmpeg-static && npm rebuild ffmpeg-static",
   "install ffmpeg on your system, or pass --ffmpeg <path>",
 ];
 
 let root;
 let project;
+/** The npx command that `edit` printed. */
+let editCommand;
 const npm = (args, cwd) => execSync(`npm ${args}`, { cwd, stdio: "pipe", encoding: "utf8" });
 
 /** Runs the installed CLI with only Node on PATH, so no system ffmpeg can hide the problem. */
@@ -61,6 +63,14 @@ test("the CLI explains the blocked install and lists the exact fixes (exit 2)", 
   assert.equal(code, 2, stderr);
   assert.match(stderr, /ffmpeg-static\) was not downloaded/);
   for (const fix of FIXES) assert.ok(stderr.includes(fix), `missing fix: ${fix}\n${stderr}`);
+});
+
+test("without a terminal, edit does not ask and prints its own command (exit 2)", () => {
+  const { code, stderr } = cli(["edit", "clip.mp4", "--focus", "70%"]);
+  assert.equal(code, 2, stderr);
+  editCommand = stderr.split("\n").find((line) => line.startsWith("  npx "))?.trim();
+  assert.equal(editCommand, 'npx --allow-scripts=ffmpeg-static -p "@scrollframe/cli" -p ffmpeg-static scrollframe edit clip.mp4 --focus 70');
+  assert.equal(existsSync(bundledFfmpeg()), false);
 });
 
 test("an explicit --ffmpeg keeps the short message", () => {
@@ -112,4 +122,29 @@ test("the npx fix also works after a blocked npx run left its install in the cac
   assert.notEqual(blocked.status, 0, "this npx run was meant to be blocked");
   const fixed = spawnSync(`npx -y --allow-scripts=ffmpeg-static ${packages} -p ffmpeg-static ${args}`, { cwd: scratch, shell: true, encoding: "utf8", env });
   assert.equal(fixed.status, 0, fixed.stderr);
+});
+
+// Last: it finds in the cache what the test above installed.
+test("the command that edit printed opens the editor", { timeout: 120_000 }, async () => {
+  const packed = editCommand
+    .replace("npx ", "npx -y ")
+    .replace('-p "@scrollframe/cli"', () => `-p "${tgz("scrollframe-core")}" -p "${tgz("scrollframe-cli")}"`);
+  const env = { ...process.env, npm_config_cache: join(root, "blocked-cache") };
+  // Its own group, to stop npx and the CLI together.
+  const child = spawn(packed, { cwd: project, shell: true, detached: true, env, stdio: ["ignore", "pipe", "pipe"] });
+  let output = "";
+  try {
+    await new Promise((resolve, reject) => {
+      const read = (chunk) => {
+        output += chunk;
+        if (/Choose the crops here:\n {2}http:/.test(output)) resolve();
+      };
+      child.stdout.on("data", read);
+      child.stderr.on("data", read);
+      child.on("close", (code) => reject(new Error(`it ended with ${code}:\n${output}`)));
+      setTimeout(() => reject(new Error(`no editor after 90 s:\n${output}`)), 90_000).unref();
+    });
+  } finally {
+    if (child.exitCode === null) process.kill(-child.pid, "SIGTERM");
+  }
 });
