@@ -18,8 +18,9 @@ Branch fix/first-run-ffmpeg from origin/main (0.11.0). Risk: item 5 (downloads a
 
 ## Tasks
 - [x] T1 S1–S6 with tests, README and changeset · worker
-- [ ] T2 S1–S6 Real npm 12, check, review, PR · parent
+- [x] T2 S1–S6 Real npm 12, check, review, PR · parent
 
 ## Log
 - L1: "Sigamos". Found in the clean install of 0.11.0: npm 12 blocked ffmpeg-static, `edit` stopped with exit 2, and the suggested command lacked `edit`.
 - L2: T1 by a worker: RED 38 of 41, GREEN 677 CLI tests; real npm 12.2.0 with scripts blocked and no ffmpeg: Enter downloads and makes the frames, n and Ctrl+C leave nothing, `edit` without a terminal prints a command with `edit`. Found: install.js exits 0 with half a file when the connection is cut, so completeness is checked apart.
+- L3: Parent, packed CLI with npm 12, no ffmpeg on PATH, pseudo-terminal: `edit` + Enter downloads and opens the editor; Ctrl+C ends clean. Native review approved; both suggestions done: the final move waits for an antivirus on Windows, and the e2e test waits for the CLI to end.

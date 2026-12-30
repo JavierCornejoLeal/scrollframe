@@ -152,6 +152,18 @@ async function isComplete(file: string): Promise<boolean> {
   return existsSync(file) && ((await stat(file)).mode & 0o100) !== 0;
 }
 
+/** Renames, waiting a little (about 3 s in all) while an antivirus has the new program open, as happens on Windows. */
+export async function moveWhenFree(from: string, to: string, move: (from: string, to: string) => Promise<void> = rename, wait = 200): Promise<void> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await move(from, to);
+    } catch (error) {
+      if (tries > 5 || !["EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, wait * tries));
+    }
+  }
+}
+
 /**
  * Downloads ffmpeg to `path`, where nothing appears until it is complete and runs. Rejects with why
  * not, as the end of a sentence.
@@ -187,7 +199,7 @@ export async function downloadFfmpeg(path: string, stop: AbortSignal): Promise<v
     check();
     if (!runs) throw new Error("what was downloaded does not run on this computer");
     if (existsSync(target)) return; // another run was faster
-    await rename(file, target).catch((error) => {
+    await moveWhenFree(file, target).catch((error) => {
       if (!existsSync(target)) throw whyNotWritten(error, folder);
     });
     for (const note of [".README", ".LICENSE"]) await rename(file + note, target + note).catch(() => {});

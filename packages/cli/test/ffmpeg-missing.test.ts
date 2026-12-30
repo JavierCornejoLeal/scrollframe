@@ -9,7 +9,7 @@ import { PassThrough } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { parseManifest } from "@scrollframe/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { downloadFfmpeg } from "../src/ffmpeg-missing.js";
+import { downloadFfmpeg, moveWhenFree } from "../src/ffmpeg-missing.js";
 import { generateSequence, resolveFfmpeg, runCli, type RunDeps } from "../src/index.js";
 
 const require = createRequire(import.meta.url);
@@ -274,6 +274,30 @@ describe("S5: without a terminal", () => {
     writeFileSync(odd, "");
     expect((await script(odd)).out.stderr).toBe(notFound("<video>"));
     expect((await script("edit", odd)).out.stderr).toBe(notFound("edit <video>"));
+  });
+});
+
+describe("S3: moving it into place while something else has it open", () => {
+  const failing = (code: string, times: number) => {
+    let left = times;
+    return vi.fn(async () => {
+      if (left-- > 0) throw Object.assign(new Error(code), { code });
+    });
+  };
+
+  it.each(["EPERM", "EACCES", "EBUSY"])("tries again after %s, as an antivirus causes on Windows", async (code) => {
+    const move = failing(code, 2);
+    await moveWhenFree("a", "b", move, 1);
+    expect(move.mock.calls).toEqual([["a", "b"], ["a", "b"], ["a", "b"]]);
+  });
+
+  it("gives up in the end, and at once when waiting cannot help", async () => {
+    const held = failing("EBUSY", Infinity);
+    await expect(moveWhenFree("a", "b", held, 1)).rejects.toMatchObject({ code: "EBUSY" });
+    expect(held).toHaveBeenCalledTimes(6);
+    const full = failing("ENOSPC", Infinity);
+    await expect(moveWhenFree("a", "b", full, 1)).rejects.toMatchObject({ code: "ENOSPC" });
+    expect(full).toHaveBeenCalledTimes(1);
   });
 });
 

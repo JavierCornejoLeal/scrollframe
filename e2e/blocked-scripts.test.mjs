@@ -145,6 +145,11 @@ test("the command that edit printed opens the editor", { timeout: 120_000 }, asy
       setTimeout(() => reject(new Error(`no editor after 90 s:\n${output}`)), 90_000).unref();
     });
   } finally {
-    if (child.exitCode === null) process.kill(-child.pid, "SIGTERM");
+    if (child.exitCode === null) {
+      // Its folders are removed next: wait until nothing uses them.
+      const closed = new Promise((resolve) => child.once("close", resolve));
+      process.kill(-child.pid, "SIGTERM");
+      await closed;
+    }
   }
 });
