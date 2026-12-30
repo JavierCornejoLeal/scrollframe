@@ -128,7 +128,7 @@ export async function runEditor(given: GenerateOptions, flags: ScaffoldFlags, io
 
   const plan = planFrames(given, flags, deps);
   try {
-    await checkOutside(plan.generate.out, [given.input]);
+    await checkOutside(plan.generate);
   } catch (error) {
     if (error instanceof UsageError) return fail(`${error.message}\nNothing was changed.`, 2);
     throw error;
@@ -154,6 +154,12 @@ export async function runEditor(given: GenerateOptions, flags: ScaffoldFlags, io
       const command = ordinaryCommand({ ...plan.generate, focus: undefined, zoomOut: undefined }, flags);
       const how = command ? `with:\n  ${command}` : "with the same command without edit.";
       return fail(`${given.input} needs no crop: phones and tablets use the whole video. Make its frames ${how}`, 2);
+    }
+    try {
+      await checkOutside(plan.generate, preview.frame); // now with the names that depend on the video
+    } catch (error) {
+      if (error instanceof UsageError) return fail(`${error.message}\nNothing was changed.`, 2);
+      throw error;
     }
 
     const session = createSession(plan, flags, preview, interruption, io, deps, () => {
@@ -245,6 +251,7 @@ function createSession(
   async function alreadyThere({ videos, replace }: EditorRequest): Promise<{ names: string[]; there: string[] }> {
     const names: string[] = [];
     const there: string[] = [];
+    await checkOutside(options, preview.frame); // it may have got there with the page open
     const sequence = await findSequence(options.out);
     if (sequence.length > 0 && !made) names.push(folder);
     if (videos) {

@@ -140,7 +140,7 @@ describe.skipIf(!hasFfmpeg)("generateSequence (end to end)", () => {
     expect((await generate("--force")).blockOverscroll).toBe(true);
 
     const { blockOverscroll: _older, ...older } = manifest;
-    for (const previous of [JSON.stringify(older), "not json", "null", JSON.stringify({ ...manifest, blockOverscroll: "true" })]) {
+    for (const previous of [JSON.stringify(older), JSON.stringify({ ...manifest, blockOverscroll: "true" })]) {
       writeFileSync(file, previous);
       expect((await generate("--force")).blockOverscroll).toBe(false);
     }

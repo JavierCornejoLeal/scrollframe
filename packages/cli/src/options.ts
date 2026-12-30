@@ -34,7 +34,8 @@ Options:
   -w, --widths <m,t,d>    Three uncropped widths (default: up to 2560, portrait crops for phones)
       --lossless          Lossless WebP (much heavier, hurts LCP; not recommended)
       --ffmpeg <path>     ffmpeg binary (default: FFMPEG_PATH, bundled ffmpeg-static, then PATH)
-      --force             Overwrite a non-empty output folder
+      --force             Replace the sequence in the output folder. Files that are not
+                          Scrollframe's are never replaced
   -y, --yes               Do not ask: only frames, or set up with --framework, -o and --base-url
       --no-light-sets     Do not add the lighter sets (0.6 of each size) that the player
                           uses only on a slow connection (Chrome/Android report it)

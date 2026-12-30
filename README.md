@@ -179,7 +179,8 @@ scrollframe edit <video> [options]   Choose the crops on the video, in a page on
   -w, --widths <m,t,d>    Three uncropped widths (default: up to 2560, portrait crops for phones)
       --lossless          Lossless WebP (much heavier, hurts LCP; not recommended)
       --ffmpeg <path>     ffmpeg binary (default: FFMPEG_PATH, bundled ffmpeg-static, then PATH)
-      --force             Overwrite a non-empty output folder
+      --force             Replace the sequence in the output folder. Files that are not
+                          Scrollframe's are never replaced
   -y, --yes               Do not ask: only frames, or set up with --framework, -o and --base-url
       --no-light-sets     Do not add the lighter sets (0.6 of each size) that the player
                           uses only on a slow connection (Chrome/Android report it)
@@ -196,6 +197,8 @@ By default the CLI follows the video:
 - With `--widths` you get three uncropped sizes picked by viewport width instead: mobile ≤ 767px, tablet ≤ 1279px, desktop above.
 
 Frames are never upscaled beyond the source video. Expect about 4.5 MB per second of video in the deploy (two minutes of 4K: about 530 MB); a visitor downloads a fraction of it.
+
+Generating again into the same folder needs `--force`, or **Replace** in `edit`. It replaces the whole previous sequence, also the sizes the new one no longer has, and only that: a folder with anything other than frames in it, or a `manifest.json` that is not a sequence's, such as a web app's, is yours. If the new frames need the name of something of yours, the CLI stops before writing anything and says what is in the way.
 
 ### One video or one per screen
 
@@ -243,7 +246,7 @@ npx @scrollframe/cli edit hero.mp4
 - Drag the frame of each screen, or move it with the arrow keys. It starts where it finds most detail; that is only a suggestion, so check it.
 - **Move while scrolling** gives the frame a Start and an End, and **Zoom out** goes as far as looks right for that place. Both are off until you use them.
 - **Generate** writes the frames into your project, the same ones `--focus` and `--zoom-out` give, and the terminal prints that command. It can also save the cropped videos, `hero-phone.mp4` and `hero-tablet.mp4`, next to yours.
-- It asks before replacing anything, does not set up the project, and nothing leaves your computer. Close the page or press Ctrl+C to finish.
+- It asks before replacing a previous sequence or video, never replaces other files, does not set up the project, and nothing leaves your computer. Close the page or press Ctrl+C to finish.
 - It takes `--focus` and `--zoom-out` (to start there), `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`.
 
 If you also have the scene filmed or edited for other screens, give each its own video. Both flags are optional:
