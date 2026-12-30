@@ -295,8 +295,8 @@ Or install ffmpeg on your system, or pass `--ffmpeg <path>` / set `FFMPEG_PATH`.
 ### Plain HTML (no build step)
 
 ```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@scrollframe/element@0.2/dist/scroll-sequence.css" />
-<script src="https://cdn.jsdelivr.net/npm/@scrollframe/element@0.2" defer></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@scrollframe/element@0.9/dist/scroll-sequence.css" />
+<script src="https://cdn.jsdelivr.net/npm/@scrollframe/element@0.9" defer></script>
 
 <scroll-sequence src="/sequence/manifest.json" alt="Barista pouring latte art" scroll-length="400vh">
   <h1>Specialty coffee, roasted in Madrid</h1>
