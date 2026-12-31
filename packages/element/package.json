@@ -1,6 +1,6 @@
 {
   "name": "@scrollframe/element",
-  "version": "0.9.0",
+  "version": "0.11.1",
   "description": "Framework-agnostic <scroll-sequence> custom element for scroll storytelling: works in Angular, Vue, Svelte, Astro and plain HTML.",
   "license": "MIT",
   "repository": {

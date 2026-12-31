@@ -1,5 +1,11 @@
 # @scrollframe/element
 
+## 0.11.1
+
+### Patch Changes
+
+- c3cb0af: The plain HTML example in the README loads the current version from the CDN. It pointed to 0.2, which does not know `sf-from`, `sf-to` or `sf-effect`.
+
 ## 0.9.0
 
 ### Minor Changes
