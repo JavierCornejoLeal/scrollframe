@@ -319,6 +319,7 @@ export class ScrollSequence {
     window.addEventListener("scroll", this.schedule, { passive: true });
     window.addEventListener("resize", this.handleResize, { passive: true });
     window.addEventListener("online", this.handleOnline);
+    this.options.container.ownerDocument.addEventListener("visibilitychange", this.schedule);
     this.schedule();
     return this;
   }
@@ -331,6 +332,7 @@ export class ScrollSequence {
     window.removeEventListener("scroll", this.schedule);
     window.removeEventListener("resize", this.handleResize);
     window.removeEventListener("online", this.handleOnline);
+    this.options.container.ownerDocument.removeEventListener("visibilitychange", this.schedule);
     this.cancelRetry();
     cancelAnimationFrame(this.rafId);
     this.releaseFrames();
@@ -618,7 +620,12 @@ export class ScrollSequence {
     return this.queue.length > 0 || frameCount <= EAGER_FRAMES ? this.queue.shift() : near(NEAR_AHEAD, NEAR_BEHIND);
   }
 
+  /**
+   * In a hidden tab no download starts; those in flight finish. On return, the next render starts them
+   * from where the scroll is then.
+   */
   private download(): void {
+    if (this.options.container.ownerDocument.visibilityState === "hidden") return;
     while (this.requested.size < this.options.concurrency) {
       const index = this.nextDownload();
       if (index === undefined) return;

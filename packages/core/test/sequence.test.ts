@@ -1033,6 +1033,172 @@ describe("fluid scrolling", () => {
       expect(FakeImage.requests.length).toBeGreaterThan(6);
     });
   });
+
+  describe("while the document is hidden", () => {
+    let visibility: DocumentVisibilityState = "visible";
+    beforeEach(() => {
+      visibility = "visible";
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    });
+    afterEach(() => {
+      Reflect.deleteProperty(document, "visibilityState");
+      vi.useRealTimers();
+    });
+    const setVisibility = (state: DocumentVisibilityState) => {
+      visibility = state;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const flush = () => vi.advanceTimersByTimeAsync(0);
+    async function settleAll(answer: "resolve" | "reject" = "resolve") {
+      for (let i = 0; i < 5000 && FakeImage.pending.size > 0; i++) {
+        for (const entry of [...FakeImage.pending.values()]) entry[answer](new Error("offline"));
+        await flush();
+        flushFrames();
+      }
+    }
+    const count = (index: number) => FakeImage.requests.filter((url) => at(url) === index).length;
+    const duplicates = () => FakeImage.requests.filter((url, i) => FakeImage.requests.indexOf(url) !== i);
+
+    it("lets the downloads in flight finish, starts no new one, then resumes on return without asking twice", async () => {
+      create({ manifest: short(240) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      const inFlight = [...FakeImage.requests];
+      expect(inFlight).toHaveLength(6);
+      setVisibility("hidden");
+      await settleAll(); // not aborted: they still arrive
+      expect(inFlight.every((url) => FakeImage.arrived.has(url))).toBe(true);
+      await vi.advanceTimersByTimeAsync(10_000); // the 2.5 s refinement runs meanwhile
+      flushFrames();
+      expect(FakeImage.requests).toEqual(inFlight);
+      setVisibility("visible");
+      flushFrames();
+      await settleAll();
+      expect(sorted(FakeImage.requests)).toEqual(startup(240, 0, 2));
+      expect(duplicates()).toEqual([]);
+      expect(drawn()).toBe(0);
+    });
+
+    it.each([40, 240, 1800])("a sequence of %i frames started in a hidden tab downloads nothing until it is shown", async (frameCount) => {
+      visibility = "hidden";
+      create({ manifest: short(frameCount) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      flushFrames();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(FakeImage.requests).toEqual([]);
+      setVisibility("visible");
+      flushFrames();
+      await flush();
+      expect(FakeImage.requests).toHaveLength(6);
+      expect(FakeImage.requests[0]).toBe("/seq/m/f-0000.webp");
+    });
+
+    it("with fetch, starts no download while hidden either", async () => {
+      const fetched: string[] = [];
+      const answers: (() => void)[] = [];
+      const answerAll = async () => {
+        for (const answer of answers.splice(0)) answer();
+        for (let i = 0; i < 10; i++) await flush();
+      };
+      vi.stubGlobal("navigator", { userAgentData: { brands: [{ brand: "Chromium", version: "142" }] } });
+      vi.stubGlobal("fetch", (url: string) => {
+        fetched.push(url);
+        return new Promise((resolve) => answers.push(() => resolve({ ok: true, blob: async () => ({ url, size: 1000 }) })));
+      });
+      vi.stubGlobal("createImageBitmap", async () => ({ close() {} }));
+      visibility = "hidden";
+      create({ manifest: short(240) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      expect(fetched).toEqual([]);
+      setVisibility("visible");
+      flushFrames();
+      await flush();
+      expect(fetched).toHaveLength(6);
+      setVisibility("hidden");
+      await answerAll(); // in flight when hidden: they still arrive
+      expect(fetched).toHaveLength(6);
+      setVisibility("visible");
+      flushFrames();
+      await flush();
+      expect(fetched).toHaveLength(12);
+      expect(new Set(fetched).size).toBe(fetched.length);
+    });
+
+    it("on return, downloads around where the scroll went while hidden and shows that frame", async () => {
+      create({ manifest: short(240) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await settleAll();
+      flushFrames();
+      setVisibility("hidden");
+      FakeImage.requests = [];
+      scrollTo(0.5);
+      flushFrames();
+      await flush();
+      expect(FakeImage.requests).toEqual([]);
+      setVisibility("visible");
+      flushFrames();
+      expect(FakeImage.requests.map(at)).toEqual([121, 119, 122, 118, 123, 117]);
+      await settleAll();
+      expect(drawn()).toBe(120);
+    });
+
+    it("neither online nor a resize starts downloads while hidden", async () => {
+      create({ manifest: short(240) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      await settleAll("reject");
+      setVisibility("hidden");
+      FakeImage.requests = [];
+      window.dispatchEvent(new Event("online"));
+      setViewport(1440);
+      window.dispatchEvent(new Event("resize"));
+      flushFrames();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(FakeImage.requests).toEqual([]);
+      setVisibility("visible");
+      flushFrames();
+      await settleAll();
+      expect(FakeImage.requests.every((url) => url.startsWith("/seq/d/"))).toBe(true);
+      expect(sorted(FakeImage.requests)).toEqual(startup(240, 0, 2));
+    });
+
+    it("a retry due while hidden waits for the return and keeps its attempts", async () => {
+      create({ manifest: short(240) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      await settleAll("reject"); // a retry in 1 s is pending
+      setVisibility("hidden");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(count(0)).toBe(1);
+      setVisibility("visible");
+      flushFrames();
+      for (let second = 0; second < 60; second++) {
+        await settleAll("reject");
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      // The three retries (1, 2 and 4 s): the one due while hidden ran on return.
+      expect(count(0)).toBe(4);
+    });
+
+    it("destroyed while hidden, it starts nothing on return and leaves no timer", async () => {
+      const { engine } = create({ manifest: short(240) });
+      engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      setVisibility("hidden");
+      engine.destroy();
+      await settleAll(); // completions after destroy are ignored
+      FakeImage.requests = [];
+      setVisibility("visible");
+      flushFrames();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(FakeImage.requests).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
 });
 
 describe("full width", () => {
