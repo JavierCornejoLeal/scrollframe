@@ -49,7 +49,7 @@ export default function Home() {
 
 | | Versions | How it is known |
 | --- | --- | --- |
-| Node.js (the CLI) | 22 or later | Tested on every change with 22.0, 22 and 24. An older one stops with a message that says so |
+| Node.js (the CLI) | 22.12 or later | Tested on every change with 22.12, the newest 22 and 24. An older one stops with a message that says so |
 | React | 18 and 19 | Tested on every change with both: rendered on the server, then hydrated and scrolled in Chromium, Firefox and WebKit |
 | Chrome and Edge | 108 or later | Worked out from what the published files use |
 | Firefox | 101 or later | Worked out from what the published files use |
@@ -452,7 +452,7 @@ Every pull request and push to `main` runs:
 | `unit` | Unit tests, typecheck and build on Node 22/24 (Linux) and Node 22 (macOS, Windows) |
 | `quality` | Biome lint, coverage floors, build and size budgets on Node 24 (Linux) |
 | `package` | The packed tarballs pass `publint` and `arethetypeswrong` |
-| `cli e2e` | The tarballs install with plain npm on Linux (Node 22.0, 22 and 24), macOS and Windows, and the CLI turns a synthetic ffmpeg video into a valid sequence |
+| `cli e2e` | The tarballs install with plain npm on Linux (Node 22.12, the newest 22 and 24), macOS and Windows, and the CLI turns a synthetic ffmpeg video into a valid sequence |
 | `cli e2e (npm 12, …)` | With install scripts blocked and no ffmpeg on PATH, the CLI explains the missing binary, also for `edit`, and the commands it prints work |
 | `browser e2e` | A React app built from the tarballs scrubs the right frame for each scroll position in Chromium, Firefox and WebKit, loads only the set for the viewport, loads late, retries failed frames, respects reduced motion and causes no layout shift. With React 18 and 19, a server-rendered page hydrates without a warning |
 | `CI passed` | Required check on `main`. Every job above must pass except the two advisory macOS jobs, which are required only during release verification. |

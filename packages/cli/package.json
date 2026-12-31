@@ -24,7 +24,7 @@
     "editor"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   },
   "keywords": [
     "scroll",
@@ -35,7 +35,7 @@
     "cli"
   ],
   "scripts": {
-    "build": "tsup src/cli.ts --format esm --clean --target node22",
+    "build": "tsup src/cli.ts --format esm --clean --target node22.12",
     "typecheck": "tsc --noEmit -p .",
     "prepublishOnly": "node ../../scripts/require-pnpm-publish.mjs"
   },
