@@ -38,6 +38,10 @@ While the tab is hidden (`document.visibilityState` is `"hidden"`), no new downl
 
 The engine measures how long each download takes. When the scroll passes more frames than downloads can deliver (scroll speed × average download time ÷ `concurrency` is over 1) and the scroll position itself moved on the last animation frame, the missing frames after every 4th frame (61–300 frames) or the coarse pass (over 300) are fetched past where the scroll should be when they arrive, but no further than the scroll itself gets by then. After a jump, the scroll stops while the sequence still eases towards it, so the search centers on where the scroll rests, on both sides, and spaces requests no wider than the distance left to it. Once the scroll rests, the prediction stops even while the sequence still eases: the missing frames nearest the sequence's frame come first, with no spacing. The search favors gaps between downloaded or requested frames. It aims for a clearance of half the distance traveled per delivered download, capped at 32 frames. On a fast connection, or before a download has been measured, the order above is unchanged; `concurrency` still caps parallel requests.
 
+Failed frames are retried after 1, 2 and 4 seconds, and at once when the browser is back online, starting with the frame at the current scroll position. Without connection (`navigator.onLine` is `false`), after 6 failures in a row only the frame to show is requested, until the next retry. If it loads, as with a service worker, the others follow.
+
+`destroy()` cancels the downloads in progress, and so does a resize that changes the frame set. Safari does not let a page cancel an image, so there they finish and are discarded.
+
 This changes when images load, not their resolution or compression.
 
 ## Block the page bounce

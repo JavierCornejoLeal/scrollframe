@@ -31,6 +31,8 @@ class FakeImage {
   static decoded: string[] = [];
   /** Every download of a frame (onload set before src), also of one the browser has cached. */
   static downloads: string[] = [];
+  /** Downloads dropped before they ended. */
+  static cancelled: string[] = [];
   decoding = "";
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
@@ -41,6 +43,10 @@ class FakeImage {
     return this.url;
   }
   set src(url: string) {
+    if (!url) {
+      FakeImage.cancelled.push(this.url);
+      return;
+    }
     this.url = url;
     if (this.onload) FakeImage.downloads.push(url);
     if (FakeImage.arrived.has(url)) {
@@ -134,6 +140,7 @@ function create(extra: Partial<ScrollSequenceOptions> = {}) {
 
 beforeEach(() => {
   FakeImage.requests = [];
+  FakeImage.cancelled = [];
   FakeImage.pending = new Map();
   FakeImage.arrived = new Set();
   FakeImage.waiting = new Map();
@@ -1031,6 +1038,281 @@ describe("fluid scrolling", () => {
       expect(vi.getTimerCount()).toBe(0);
       expect(FakeImage.requests.length).toBe(frameCount === 60 ? 60 : new Set(FakeImage.requests).size);
       expect(FakeImage.requests.length).toBeGreaterThan(6);
+    });
+  });
+
+  describe("without connection", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+    const flush = () => vi.advanceTimersByTimeAsync(0);
+    async function settleAll() {
+      for (let i = 0; i < 5000 && FakeImage.pending.size > 0; i++) {
+        for (const entry of [...FakeImage.pending.values()]) entry.resolve();
+        await flush();
+        flushFrames();
+      }
+    }
+    const count = (index: number) => FakeImage.requests.filter((url) => at(url) === index).length;
+    const duplicates = () => FakeImage.requests.filter((url, i) => FakeImage.requests.indexOf(url) !== i);
+    const connection = (online: boolean): void => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+      if (online) window.dispatchEvent(new Event("online"));
+    };
+    const failAll = async (): Promise<void> => {
+      for (let i = 0; i < 400 && FakeImage.pending.size > 0; i++) {
+        [...FakeImage.pending.values()][0]!.reject(new Error("offline"));
+        await flush();
+      }
+    };
+    const begin = async (): Promise<void> => {
+      create({ manifest: short(235) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      flushFrames();
+      await settleAll();
+      FakeImage.requests = [];
+    };
+
+    it("after a few failures in a row, stops asking for the rest, also at each of the three retries", async () => {
+      await begin();
+      connection(false);
+      scrollTo(118 / 234);
+      flushFrames();
+      await failAll();
+      const round = FakeImage.requests.length;
+      expect(round).toBeLessThanOrEqual(12);
+      for (const delay of [1000, 2000, 4000]) {
+        const before = FakeImage.requests.length;
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        flushFrames();
+        expect(FakeImage.requests).toHaveLength(before);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(FakeImage.requests.length).toBeGreaterThan(before);
+        await failAll();
+        expect(FakeImage.requests.length - before).toBeLessThanOrEqual(12);
+      }
+      const total = FakeImage.requests.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(FakeImage.requests).toHaveLength(total);
+    });
+
+    it("cut before the first pass ends: once back, downloads the frame where the scroll is first, once, and shows it", async () => {
+      create({ manifest: short(235) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      await load(FakeImage.requests[0]!);
+      flushFrames();
+      connection(false);
+      scrollTo(118 / 234);
+      flushFrames();
+      await failAll();
+      FakeImage.requests = [];
+      connection(true);
+      expect(at(FakeImage.requests[0]!)).toBe(118);
+      for (let i = 0; i < 100 && FakeImage.pending.size > 0; i++) {
+        await settleAll();
+        flushFrames();
+        await flush();
+      }
+      expect(drawn()).toBe(118);
+      expect(count(118)).toBe(1);
+      expect(duplicates()).toEqual([]);
+    });
+
+    it("with a resize to another set meanwhile, once back the frame where the scroll is goes first too", async () => {
+      create({ manifest: short(235) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      connection(false);
+      await failAll();
+      setViewport(1440);
+      window.dispatchEvent(new Event("resize"));
+      scrollTo(118 / 234);
+      flushFrames();
+      await failAll();
+      expect(FakeImage.requests.length).toBeLessThanOrEqual(30);
+      FakeImage.requests = [];
+      connection(true);
+      expect(FakeImage.requests[0]).toBe("/seq/d/f-0118.webp");
+    });
+
+    it("while it waits, shows the nearest frame there is, also past the scroll", async () => {
+      create({ manifest: short(235), smoothing: 80 }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      for (const url of FakeImage.requests.slice(0, 6)) await load(url); // 0, 16 ... 80
+      flushFrames();
+      await flush();
+      connection(false);
+      await failAll();
+      scrollTo(77 / 234);
+      for (let i = 0; i < 200; i++) {
+        flushFrames();
+        await failAll();
+        await flush();
+      }
+      expect(drawn()).toBe(80);
+    });
+
+    it("with one download at a time, one missing frame does not stop those a service worker has", async () => {
+      connection(false);
+      create({ manifest: short(235), concurrency: 1 }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      for (let i = 0; i < 300 && FakeImage.pending.size > 0; i++) {
+        const [url, download] = [...FakeImage.pending][0]!;
+        if (at(url) === 0) download.reject(new Error("not cached"));
+        else download.resolve();
+        await flush();
+      }
+      expect(FakeImage.arrived.size).toBeGreaterThan(50);
+    });
+
+    it("with half of the frames in a service worker, shows each of them the scroll reaches", async () => {
+      connection(false);
+      create({ manifest: short(235) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      const answer = async (): Promise<void> => {
+        for (let i = 0; i < 400 && FakeImage.pending.size > 0; i++) {
+          const [url, download] = [...FakeImage.pending][0]!;
+          if (at(url) > 116) download.reject(new Error("not cached"));
+          else download.resolve();
+          await flush();
+        }
+      };
+      await flush();
+      await answer();
+      await vi.advanceTimersByTimeAsync(60_000); // the retries run out
+      const shown: number[] = [];
+      for (const index of [200, 77, 78, 91, 43]) {
+        scrollTo(index / 234);
+        for (let i = 0; i < 5; i++) {
+          flushFrames();
+          await answer();
+        }
+        shown.push(drawn());
+      }
+      expect(shown).toEqual([116, 77, 78, 91, 43]);
+    });
+
+    it("when the first downloads once back still fail, asks for the frame where the scroll is again after 1 s, with others in progress", async () => {
+      await begin();
+      connection(false);
+      scrollTo(118 / 234);
+      flushFrames();
+      await failAll();
+      FakeImage.requests = [];
+      connection(true);
+      const [first] = FakeImage.requests;
+      expect(at(first!)).toBe(118);
+      FakeImage.pending.get(first!)!.reject(new Error("no route yet"));
+      await flush();
+      expect(FakeImage.pending.size).toBe(6);
+      await vi.advanceTimersByTimeAsync(1000);
+      await load([...FakeImage.pending.keys()][0]!);
+      expect(count(118)).toBe(2);
+    });
+
+    it("goes on while downloads work, as with a service worker", async () => {
+      await begin();
+      connection(false);
+      scrollTo(118 / 234);
+      flushFrames();
+      for (let i = 0; i < 400 && FakeImage.pending.size > 0; i++) {
+        const [, download] = [...FakeImage.pending][0]!;
+        if (i % 3) download.reject(new Error("not cached"));
+        else download.resolve();
+        await flush();
+      }
+      expect(FakeImage.requests.length).toBeGreaterThan(150);
+    });
+
+    it("with connection, frames that are always missing are asked for four times at most while the others load", async () => {
+      await begin();
+      scrollTo(118 / 234);
+      flushFrames();
+      const missing = (index: number) => index >= 113 && index <= 123 && index % 4 !== 0;
+      for (let i = 0; i < 400 && FakeImage.pending.size > 0; i++) {
+        for (const [url, download] of [...FakeImage.pending]) if (missing(at(url))) download.reject(new Error("404"));
+        await flush();
+        const next = [...FakeImage.pending].find(([url]) => !missing(at(url)));
+        next?.[1].resolve();
+        await vi.advanceTimersByTimeAsync(250);
+        flushFrames();
+      }
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(Math.max(count(117), count(118), count(119))).toBeLessThanOrEqual(4);
+    });
+
+    it("with connection, failures do not stop the other frames, as before", async () => {
+      await begin();
+      scrollTo(118 / 234);
+      flushFrames();
+      await failAll();
+      expect(FakeImage.requests.length).toBeGreaterThan(150);
+    });
+  });
+
+  describe("downloads in progress", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const flush = () => vi.advanceTimersByTimeAsync(0);
+
+    it("with fetch, a resize to another set and destroy cancel them", async () => {
+      const signals: (AbortSignal | undefined)[] = [];
+      vi.stubGlobal("navigator", { userAgentData: { brands: [{ brand: "Chromium", version: "142" }] } });
+      vi.stubGlobal("createImageBitmap", async () => ({ close() {} }));
+      vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+        signals.push(init?.signal ?? undefined);
+        return new Promise(() => {});
+      });
+      const { engine } = create({ manifest: short(235) });
+      engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      expect(signals).toHaveLength(6);
+      setViewport(1440);
+      window.dispatchEvent(new Event("resize"));
+      expect(signals.map((signal) => signal?.aborted)).toEqual([...Array(6).fill(true), ...Array(6).fill(false)]);
+      engine.destroy();
+      expect(signals.map((signal) => signal?.aborted)).toEqual(Array(12).fill(true));
+    });
+
+    it("with <img>, destroy cancels them and leaves the downloaded ones alone", async () => {
+      const { engine } = create({ manifest: short(235) });
+      engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      await load(FakeImage.requests[0]!);
+      const pending = [...FakeImage.pending.keys()];
+      expect(pending).toHaveLength(6);
+      expect(FakeImage.cancelled).toEqual([]);
+      engine.destroy();
+      expect(FakeImage.cancelled).toEqual(pending);
+    });
+
+    it("with <img>, the late error of a cancelled download is not a failure: nothing is asked for again", async () => {
+      create({ manifest: short(235) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      const old = [...FakeImage.pending.values()];
+      expect(old).toHaveLength(6);
+      setViewport(1440);
+      window.dispatchEvent(new Event("resize"));
+      const requests = FakeImage.requests.length;
+      expect(requests).toBe(12);
+      for (const download of old) download.reject(new Error("cancelled"));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(FakeImage.requests).toHaveLength(requests);
     });
   });
 
