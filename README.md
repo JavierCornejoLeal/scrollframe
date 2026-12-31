@@ -72,6 +72,20 @@ Your framework may ask for newer browsers than these.
 - **No layout work while scrolling.** Frames are painted on a `<canvas>` inside `requestAnimationFrame`; scroll listeners are passive.
 - **Respects the user.** With `prefers-reduced-motion` or Save-Data, only the poster is shown.
 
+## When PageSpeed shows no performance score
+
+If the first screen contains only a full-screen sequence, Chrome may treat the poster as a background. With no other visible content to measure, Lighthouse can report `NO_LCP` instead of a performance score.
+
+Give visitors a heading that explains the scene. In this example, the heading is visible from the start because it has no `sf-from`. It stays through the first quarter of the sequence:
+
+```html
+<scroll-sequence src="/sequence/manifest.json" alt="Barista pouring latte art">
+  <h1 sf-to="25%">How to pour a latte heart</h1>
+</scroll-sequence>
+```
+
+Run [PageSpeed Insights](https://pagespeed.web.dev/) again and check which element it reports for Largest Contentful Paint (LCP). A visible heading gives Chrome a candidate, not a guaranteed score.
+
 ## SEO and accessibility
 
 Frames are decorative: the canvas is `aria-hidden` and frames have no alt text. Putting alt text or metadata on hundreds of frames would read as keyword stuffing to search engines and as noise to screen readers. Search engines index instead:
