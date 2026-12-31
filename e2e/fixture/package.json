@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "sequence": "scrollframe input.mp4 --out public/sequence --frames 60 --widths 320,640,960 --force && node plain.mjs",
-    "build": "vite build",
+    "build": "vite build && vite build hydrate && vite build react18",
     "preview": "vite preview --port 4173 --strictPort",
     "test:cli": "node --test cli.test.mjs scaffold.test.mjs",
     "test:browser": "playwright test"

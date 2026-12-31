@@ -10,7 +10,8 @@ import { gzipSync } from "node:zlib";
 import { parseManifest } from "@scrollframe/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { downloadFfmpeg, moveWhenFree } from "../src/ffmpeg-missing.js";
-import { generateSequence, resolveFfmpeg, runCli, type RunDeps } from "../src/index.js";
+import { generateSequence, resolveFfmpeg } from "../src/generate.js";
+import { runCli, type RunDeps } from "../src/run.js";
 
 const require = createRequire(import.meta.url);
 const windows = process.platform === "win32";
@@ -132,13 +133,6 @@ describe("S2: asking in a terminal", () => {
     expect(await cli.run("edit", video)).toBe(1);
     expect(cli.questions).toEqual([QUESTION]);
     expect(cli.out.stdout).toBe(`${WHY}Nothing was downloaded or changed. Other ways to get ffmpeg:\n${ways(`edit ${quoted(video)}`)}`);
-  });
-
-  it("asks a deprecated `confirm` too", async () => {
-    const confirm = vi.fn(async () => false);
-    const cli = person([], { ask: undefined, confirm });
-    expect(await cli.run(video)).toBe(1);
-    expect(confirm.mock.calls).toEqual([[QUESTION]]);
   });
 
   it.skipIf(!hasFfmpeg)("makes the frames with it, in the same run", async () => {

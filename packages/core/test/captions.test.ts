@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { captionStyles, trackCaptions } from "../src/index.js";
+import { captionStyles, trackCaptions } from "../src/internal.js";
 
 const VIEWPORT = 1000;
 let reducedMotion = false;

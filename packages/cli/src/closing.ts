@@ -1,4 +1,5 @@
-import { frameUrl, posterUrl, type SequenceManifest } from "@scrollframe/core";
+import type { SequenceManifest } from "@scrollframe/core";
+import { frameUrl, posterUrl } from "@scrollframe/core/internal";
 import type { Framework } from "./detect.js";
 import { planScaffold, type ScaffoldPlan } from "./scaffold.js";
 import { DEFAULT_FRAMES, DEFAULT_QUALITY, DEFAULT_WIDTHS, SCREENS, type GenerateOptions, type ScaffoldFlags, type Screen } from "./options.js";

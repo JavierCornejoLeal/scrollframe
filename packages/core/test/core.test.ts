@@ -1,17 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  ManifestError,
-  coarseToFineOrder,
-  frameIndexFromProgress,
-  frameUrl,
-  isSlowConnection,
-  lightVariant,
-  nearestLoaded,
-  parseManifest,
-  posterUrl,
-  progressFromRect,
-  selectFrameSet,
-} from "../src/index.js";
+import { ManifestError, parseManifest } from "../src/index.js";
+import { frameUrl, lightVariant, posterUrl, selectFrameSet } from "../src/manifest.js";
+import { coarseToFineOrder, frameIndexFromProgress, nearestLoaded, progressFromRect } from "../src/math.js";
+import { isSlowConnection } from "../src/sequence.js";
 
 const raw = {
   version: 1,

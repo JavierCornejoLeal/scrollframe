@@ -7,12 +7,12 @@ import { EDGE_ROWS } from "./fill.js";
 import { decode, run, swapIntoPlace, type SwapFs } from "./generate.js";
 import { UsageError, type Screen, type Size } from "./options.js";
 
-/** What the page and the files call each screen. */
+/** What the page calls each screen. The files have the name of the option: `-mobile`. */
 export const SCREEN_NAME: Record<Screen, string> = { mobile: "phone", tablet: "tablet" };
 
-/** `clips/hero.mov` -> `<absolute>/clips/hero-phone.mp4`. Absolute, so no path can start with "-". */
+/** `clips/hero.mov` -> `<absolute>/clips/hero-mobile.mp4`. Absolute, so no path can start with "-". */
 export function croppedPath(input: string, screen: Screen): string {
-  return join(resolve(dirname(input)), `${basename(input, extname(input))}-${SCREEN_NAME[screen]}.mp4`);
+  return join(resolve(dirname(input)), `${basename(input, extname(input))}-${screen}.mp4`);
 }
 
 /** Something has that name: a broken link counts, although it leads nowhere. */

@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Framework, PackageManager, ProjectInfo } from "./detect.js";
 import { readText } from "./files.js";
@@ -10,9 +9,6 @@ import { version as REACT_VERSION } from "../../react/package.json";
 import { STYLESHEET, planAngularStyles } from "./angular.js";
 import { planOverflowFixes, type FileEdit } from "./stylefix.js";
 import { componentFor, type ComponentFile } from "./templates.js";
-
-/** This CLI's version (package.json sits next to src/ and dist/). */
-export const CLI_VERSION: string = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
 
 const LABELS: Record<Framework, string> = {
   next: "Next.js",
@@ -32,7 +28,7 @@ const HINT_LABELS: Record<Framework, string> = {
 };
 
 /** The scrollframe package a framework renders with; plain HTML uses the CDN. */
-export function runtimePackage(framework: Framework): string | null {
+function runtimePackage(framework: Framework): string | null {
   if (framework === "next" || framework === "react") return "@scrollframe/react";
   if (framework === "angular" || framework === "vue") return "@scrollframe/element";
   return null;
@@ -229,7 +225,7 @@ export function withoutSetup(plan: ScaffoldPlan): ScaffoldPlan {
   return { ...plan, framework: null, install: null, component: null, existing: null, edits: [], notes: [], doubts: [], todo: [] };
 }
 
-export function describeProject(project: ProjectInfo, framework: Framework | null): string {
+function describeProject(project: ProjectInfo, framework: Framework | null): string {
   if (framework === null) return `Project: ${project.unsupported ?? "not recognised"}`;
   if (framework === "html" && !project.hasPackageJson) return `Project: ${LABELS.html}`;
   const router = framework === "next" && project.router ? ` (${project.router === "app" ? "App" : "Pages"} Router)` : "";

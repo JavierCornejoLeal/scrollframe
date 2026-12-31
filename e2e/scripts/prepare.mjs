@@ -9,7 +9,7 @@
 // --work      where the consumer project is created (default: <os tmp>/scrollframe-e2e)
 // --run       also run every e2e suite locally (CLI, build, Playwright on Chromium)
 import { execSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -74,6 +74,13 @@ cpSync(fixture, work, {
   filter: (src) => !/[\\/](node_modules|test-results|playwright-report|benchmark-results|dist|public)([\\/]|$)/.test(src.slice(fixture.length)),
 });
 sh("npm", ["install", "--no-audit", "--no-fund", ...tgz], work);
+
+// The other React that @scrollframe/react accepts, in a project of its own: npm checks the range too.
+const react18 = join(work, "react18");
+cpSync(join(fixture, "hydrate"), react18, { recursive: true });
+writeFileSync(join(react18, "package.json"), '{ "private": true, "type": "module" }\n');
+const forReact = tgz.filter((path) => ["@scrollframe/core", "@scrollframe/react"].some((name) => isTarballOf(name, basename(path))));
+sh("npm", ["install", "--no-audit", "--no-fund", "react@18.3.1", "react-dom@18.3.1", ...forReact], react18);
 
 // Synthetic input: ffmpeg's test pattern has a running timestamp (2 decimals), so the recorded
 // video shows at a glance that the frame on screen follows the scroll. 2 s at 30 fps = 60 frames.

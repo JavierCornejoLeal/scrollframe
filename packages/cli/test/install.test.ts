@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { spawnCommand } from "../src/index.js";
+import { spawnCommand } from "../src/install.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "scrollframe-install-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

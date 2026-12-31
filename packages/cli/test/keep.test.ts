@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { HELP, generateSequence, parseCliArgs, resolveFfmpeg, runCli, type GenerateOptions } from "../src/index.js";
+import { generateSequence, resolveFfmpeg } from "../src/generate.js";
+import { HELP, parseCliArgs, type GenerateOptions } from "../src/options.js";
+import { runCli } from "../src/run.js";
 
 const ffmpeg = resolveFfmpeg();
 const hasFfmpeg = spawnSync(ffmpeg, ["-version"]).status === 0;

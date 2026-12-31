@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { planAngularStyles, type ProjectInfo } from "../src/index.js";
+import { planAngularStyles } from "../src/angular.js";
+import type { ProjectInfo } from "../src/detect.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "scrollframe-angular-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

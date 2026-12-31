@@ -266,7 +266,7 @@ function createSession(
     const there: string[] = [];
     await checkOutside(options, preview.frame); // it may have got there with the page open
     const sequence = await findSequence(options.out);
-    if (sequence.length > 0 && !made) names.push(folder);
+    if (sequence.length > 0 && !made && !options.force) names.push(folder);
     if (videos) {
       for (const target of targets) {
         if (!isThere(target)) continue;
@@ -278,7 +278,8 @@ function createSession(
         if (!written.has(target)) names.push(basename(target));
       }
     }
-    return { names: options.force || replace ? [] : names, there };
+    // Not even --force answers for the videos: `hero-mobile.mp4` may be the one the person made for phones.
+    return { names: replace ? [] : names, there };
   }
 
   /** `replace` are the videos there when it was asked, which may be replaced. */
@@ -328,7 +329,7 @@ function createSession(
         duration: preview.duration,
         frames: frameCount,
         crops: cropped.map((screen) => ({ screen, ...crops[screen] })),
-        replace: new Set(options.force ? targets : [...replace, ...written]),
+        replace: new Set([...replace, ...written]),
         started: interruption.started,
         check: interruption.check,
         progress: (screen, percent) => set({ doing: `the ${SCREEN_NAME[screen]} video: ${percent}%` }),

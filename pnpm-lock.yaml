@@ -36,7 +36,7 @@ importers:
   packages/cli:
     dependencies:
       '@scrollframe/core':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../core
       ffmpeg-static:
         specifier: ^5.2.0
@@ -50,13 +50,13 @@ importers:
   packages/element:
     dependencies:
       '@scrollframe/core':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../core
 
   packages/react:
     dependencies:
       '@scrollframe/core':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../core
     devDependencies:
       '@types/react':

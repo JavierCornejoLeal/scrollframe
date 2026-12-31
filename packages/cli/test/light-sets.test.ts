@@ -4,17 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import { afterAll, describe, expect, it } from "vitest";
-import {
-  HELP,
-  buildManifest,
-  generateSequence,
-  parseCliArgs,
-  planAdaptiveSets,
-  planLightSets,
-  planOutputSets,
-  resolveFfmpeg,
-  type GenerateOptions,
-} from "../src/index.js";
+import { generateSequence, resolveFfmpeg } from "../src/generate.js";
+import { HELP, buildManifest, parseCliArgs, planAdaptiveSets, planLightSets, planOutputSets, type GenerateOptions } from "../src/options.js";
 
 function options(argv: string[]): GenerateOptions {
   const parsed = parseCliArgs(argv);

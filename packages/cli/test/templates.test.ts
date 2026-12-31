@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseManifest } from "@scrollframe/core";
-import { componentFor, type ComponentFile, type ProjectInfo } from "../src/index.js";
+import type { ProjectInfo } from "../src/detect.js";
+import { componentFor, type ComponentFile } from "../src/templates.js";
 
 const base: ProjectInfo = {
   root: "/project",

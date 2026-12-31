@@ -23,7 +23,7 @@ concurrency:
 jobs:
   # Unit tests, typecheck and build. Node versions on Linux, then the other OSes on the
   # default Node: sharp and ffmpeg-static ship native binaries that differ per platform.
-  # The workspace tooling (pnpm 11) needs Node >= 22.13; Node 20 users are covered by cli-e2e.
+  # The workspace tooling (pnpm 11) needs Node >= 22.13; the oldest Node the CLI supports is covered by cli-e2e.
   unit:
     name: unit (${{ matrix.os }}, node ${{ matrix.node }})
     # macOS runs on the maintainer's Mac (self-hosted runner labelled scrollframe-mac; see docs/mac-runner.md).
@@ -135,7 +135,8 @@ jobs:
         os: *required-os
         node: [22]
         include:
-          - { os: ubuntu-latest, node: 20 }
+          # The oldest one that `engines` allows.
+          - { os: ubuntu-latest, node: 22.0.0 }
           - { os: ubuntu-latest, node: 24 }
     steps: &cli-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

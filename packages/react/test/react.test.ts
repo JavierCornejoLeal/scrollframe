@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ScrollSequence } from "../src/index.js";
 
 const manifest = {
@@ -45,6 +45,25 @@ describe("ScrollSequence (SSR)", () => {
   it("loads the poster eagerly with high priority by default, lazily otherwise", () => {
     expect(render()).toMatch(/loading="eager"[^>]*fetchPriority="high"|fetchPriority="high"[^>]*loading="eager"/);
     expect(render({ priority: false })).toContain('loading="lazy"');
+  });
+
+  it("writes the priority the way React 18 knows it, which has no fetchPriority and no `use`", async () => {
+    vi.resetModules();
+    vi.doMock("react", async (importOriginal) => {
+      const { use: _, ...react18 } = await importOriginal<typeof import("react")>();
+      return react18;
+    });
+    const warned = vi.spyOn(console, "error").mockImplementation(() => {}); // the React that renders is 19
+    onTestFinished(() => {
+      vi.doUnmock("react");
+      vi.resetModules();
+      warned.mockRestore();
+    });
+    const { ScrollSequence: On18 } = await import("../src/index.js");
+    const on18 = (priority: boolean) => renderToString(createElement(On18, { manifest, alt: "x", priority }));
+    expect(on18(true)).toContain(' fetchpriority="high"');
+    expect(on18(false)).toContain(' fetchpriority="auto"');
+    expect(on18(true)).not.toContain("fetchPriority");
   });
 
   it("uses the scroll length as section height", () => {

@@ -45,6 +45,24 @@ export default function Home() {
 | [`@scrollframe/react`](packages/react) | `<ScrollSequence>` component for React and Next.js |
 | [`@scrollframe/element`](packages/element) | `<scroll-sequence>` custom element for any framework (Angular, Vue, Svelte, Astro) or plain HTML |
 
+## What it works with
+
+| | Versions | How it is known |
+| --- | --- | --- |
+| Node.js (the CLI) | 22 or later | Tested on every change with 22.0, 22 and 24. An older one stops with a message that says so |
+| React | 18 and 19 | Tested on every change with both: rendered on the server, then hydrated and scrolled in Chromium, Firefox and WebKit |
+| Chrome and Edge | 108 or later | Worked out from what the published files use |
+| Firefox | 101 or later | Worked out from what the published files use |
+| Safari, on Mac, iPhone and iPad | 15.4 or later | Worked out from what the published files use |
+
+Every change is tested only in the current Chromium, Firefox and WebKit, the engines of those browsers. The oldest versions are the first ones with the newest feature that the sequence cannot do without, the [`svh` unit](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Values/length#browser_compatibility) ([Chrome 108](https://developer.chrome.com/blog/new-in-chrome-108), [Safari 15.4](https://webkit.org/blog/12445/new-webkit-features-in-safari-15-4/)), and everything else they need came before or with it, such as [`Array.at()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/at#browser_compatibility). They were also tried by hand once, for 0.12.0, in Firefox 101 and Chromium 109; Edge and Safari 15.4 were not.
+
+- **In an older browser** the texts are there and come and go, and the section takes the same scroll, but the picture is not seen: neither the poster nor the frames.
+- **Safari 15 on a Mac** also needs macOS 11, because the frames are [WebP](https://caniuse.com/webp).
+- **Some details need a newer one**, and nothing else is lost without them. Before Chrome and Edge 120, Firefox 113 and Safari 17 ([`scripting`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@media/scripting#browser_compatibility)), a text that comes later can be seen for a moment while the page loads. Before Safari 16, a text that sticks out of `<scroll-sequence>` can let the page scroll sideways ([`overflow: clip`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/overflow#browser_compatibility)), and [blocking the page bounce](#block-the-page-bounce) does nothing ([`overscroll-behavior`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/overscroll-behavior#browser_compatibility)).
+
+Your framework may ask for newer browsers than these.
+
 ## How it stays fast
 
 - **The poster can be the LCP element.** A full-bleed poster may leave the heading as the largest contentful paint instead. The poster uses a real `<img>` with explicit dimensions. See [browser measurements](docs/web-vitals.md).
@@ -246,9 +264,9 @@ npx @scrollframe/cli edit hero.mp4
 
 - Drag the frame of each screen, or move it with the arrow keys. It starts where it finds most detail; that is only a suggestion, so check it.
 - **Move while scrolling** gives the frame a Start and an End, and **Zoom out** goes as far as looks right for that place. Both are off until you use them.
-- **Generate** writes the frames into your project, the same ones `--focus` and `--zoom-out` give, and the terminal prints that command. It can also save the cropped videos, `hero-phone.mp4` and `hero-tablet.mp4`, next to yours.
+- **Generate** writes the frames into your project, the same ones `--focus` and `--zoom-out` give, and the terminal prints that command. It can also save the cropped videos, `hero-mobile.mp4` and `hero-tablet.mp4`, next to yours.
 - It asks before replacing a previous sequence or video, never replaces other files, does not set up the project, and nothing leaves your computer. Close the page or press Ctrl+C to finish.
-- It takes `--focus` and `--zoom-out` (to start there), `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`.
+- It takes `--focus` and `--zoom-out` (to start there), `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`. A cropped video that is already there is only replaced after asking, also with `--force`.
 
 If you also have the scene filmed or edited for other screens, give each its own video. Both flags are optional:
 
@@ -301,8 +319,8 @@ Or install ffmpeg on your system, or pass `--ffmpeg <path>` / set `FFMPEG_PATH`.
 ### Plain HTML (no build step)
 
 ```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@scrollframe/element@0.9/dist/scroll-sequence.css" />
-<script src="https://cdn.jsdelivr.net/npm/@scrollframe/element@0.9" defer></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@scrollframe/element@0.12/dist/scroll-sequence.css" />
+<script src="https://cdn.jsdelivr.net/npm/@scrollframe/element@0.12" defer></script>
 
 <scroll-sequence src="/sequence/manifest.json" alt="Barista pouring latte art" scroll-length="400vh">
   <h1>Specialty coffee, roasted in Madrid</h1>
@@ -418,7 +436,8 @@ pnpm e2e         # packs the tarballs, installs them in a throwaway app and runs
 | Gate | Limit | Where it is set |
 | --- | --- | --- |
 | Coverage (all `packages/*/src`) | lines 98%, statements 98%, branches 93%, functions 99% | `vitest.config.ts` |
-| `@scrollframe/core` `dist/index.js` | 11600 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/core` `dist/index.js` | 8700 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/core` `dist/internal.js` | 4800 B gzip | `scripts/check-size.mjs` |
 | `@scrollframe/react` `dist/index.js` | 1250 B gzip | `scripts/check-size.mjs` |
 | `@scrollframe/element` `dist/index.global.js` | 11800 B gzip | `scripts/check-size.mjs` |
 
@@ -433,9 +452,9 @@ Every pull request and push to `main` runs:
 | `unit` | Unit tests, typecheck and build on Node 22/24 (Linux) and Node 22 (macOS, Windows) |
 | `quality` | Biome lint, coverage floors, build and size budgets on Node 24 (Linux) |
 | `package` | The packed tarballs pass `publint` and `arethetypeswrong` |
-| `cli e2e` | The tarballs install with plain npm on Linux (Node 20/22/24), macOS and Windows, and the CLI turns a synthetic ffmpeg video into a valid sequence |
+| `cli e2e` | The tarballs install with plain npm on Linux (Node 22.0, 22 and 24), macOS and Windows, and the CLI turns a synthetic ffmpeg video into a valid sequence |
 | `cli e2e (npm 12, …)` | With install scripts blocked and no ffmpeg on PATH, the CLI explains the missing binary, also for `edit`, and the commands it prints work |
-| `browser e2e` | A React app built from the tarballs scrubs the right frame for each scroll position in Chromium, Firefox and WebKit, loads only the set for the viewport, loads late, retries failed frames, respects reduced motion and causes no layout shift |
+| `browser e2e` | A React app built from the tarballs scrubs the right frame for each scroll position in Chromium, Firefox and WebKit, loads only the set for the viewport, loads late, retries failed frames, respects reduced motion and causes no layout shift. With React 18 and 19, a server-rendered page hydrates without a warning |
 | `CI passed` | Required check on `main`. Every job above must pass except the two advisory macOS jobs, which are required only during release verification. |
 
 The macOS ARM64 unit and CLI jobs run on the maintainer's Mac, a self-hosted runner labelled `scrollframe-mac`: GitHub's hosted macOS ARM64 runners were often never assigned. The runner wipes its work folder and caches after every job, and it never runs pull requests from forks (those also need approval before any workflow runs). On pull requests and pushes to `main`, `CI passed` does not wait for the macOS jobs, so an offline Mac never blocks a merge. Release verification does need them, so publishing waits until the Mac is online. Runner setup and cleanup: [docs/mac-runner.md](docs/mac-runner.md). Their results stay visible on the job, but they never mark the run red (`continue-on-error`). The `macOS advisory report` job lists their real results in its summary and raises a warning annotation when one did not pass, saying whether no runner picked it up (the Mac is offline) or the job failed. Release verification (`release.yml` calling CI with `require-macos: true`) requires both macOS jobs, so npm is never published without them.

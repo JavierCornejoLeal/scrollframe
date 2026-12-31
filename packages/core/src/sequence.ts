@@ -17,7 +17,7 @@ export interface ScrollSequenceOptions {
    * 80, shortened down to 20 as the sequence falls behind a fast scroll or a long jump.
    */
   smoothing?: number;
-  /** Stretch the container across the page, whatever the width of the element it is in. Default false. */
+  /** Stretch the container across the page, whatever the width of the element it is in; `false` leaves its width alone. Default true. */
   fullWidth?: boolean;
   /** How far before the viewport preloading starts (IntersectionObserver rootMargin). Default "100% 0px". */
   preloadMargin?: string;
@@ -171,7 +171,7 @@ const describeElement = (el: Element) =>
  * from pinning the sequence to the viewport. `body` only counts when `html` has an overflow too:
  * otherwise the browser applies body's overflow to the viewport and sticky still works.
  */
-export function findStickyBlocker(container: Element): { element: Element; property: string; value: string } | null {
+function findStickyBlocker(container: Element): { element: Element; property: string; value: string } | null {
   const root = container.ownerDocument.documentElement;
   const rootStyle = getComputedStyle(root);
   // An unset value reads as "" in some environments (jsdom) and "visible" in browsers.
@@ -280,7 +280,7 @@ export class ScrollSequence {
   start(): this {
     if (this.observer || this.destroyed) return this;
     // Also with only the poster (reduced motion, Save-Data).
-    if (this.options.fullWidth && typeof window !== "undefined") this.unspan = spanPage(this.options.container);
+    if (this.options.fullWidth !== false && typeof window !== "undefined") this.unspan = spanPage(this.options.container);
     if (this.options.manifest.blockOverscroll) this.unblock ??= blockOverscroll();
     if (prefersStaticMedia()) return this;
     const blocker = findStickyBlocker(this.options.container);

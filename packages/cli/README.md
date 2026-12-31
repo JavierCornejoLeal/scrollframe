@@ -6,6 +6,8 @@ Installs the `scrollframe` command.
 npx @scrollframe/cli hero.mp4
 ```
 
+It needs Node.js 22 or later. It is only a command: there is nothing to import from it.
+
 ## One video or one per screen
 
 One video is enough: phones and tablets get a crop of its centre.
@@ -51,9 +53,9 @@ npx @scrollframe/cli edit hero.mp4
 
 - Drag the frame of each screen, or move it with the arrow keys. It starts where it finds most detail; that is only a suggestion, so check it.
 - **Move while scrolling** gives the frame a Start and an End, and **Zoom out** goes as far as looks right for that place. Both are off until you use them.
-- **Generate** writes the frames into your project, the same ones `--focus` and `--zoom-out` give, and the terminal prints that command. It can also save the cropped videos, `hero-phone.mp4` and `hero-tablet.mp4`, next to yours.
+- **Generate** writes the frames into your project, the same ones `--focus` and `--zoom-out` give, and the terminal prints that command. It can also save the cropped videos, `hero-mobile.mp4` and `hero-tablet.mp4`, next to yours.
 - It asks before replacing a previous sequence or video, never replaces other files, does not set up the project, and nothing leaves your computer. Close the page or press Ctrl+C to finish.
-- It takes `--focus` and `--zoom-out` (to start there), `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`.
+- It takes `--focus` and `--zoom-out` (to start there), `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`. A cropped video that is already there is only replaced after asking, also with `--force`.
 
 If you also have the scene filmed or edited for other screens, give each its own video. Both flags are optional:
 

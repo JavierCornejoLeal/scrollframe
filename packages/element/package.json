@@ -53,6 +53,6 @@
     "prepublishOnly": "node ../../scripts/require-pnpm-publish.mjs"
   },
   "dependencies": {
-    "@scrollframe/core": "workspace:^"
+    "@scrollframe/core": "workspace:*"
   }
 }

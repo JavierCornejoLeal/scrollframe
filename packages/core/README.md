@@ -1,6 +1,30 @@
 # @scrollframe/core
 
-See the [scrollframe documentation](https://github.com/JavierCornejoLeal/scrollframe#readme).
+The engine that paints the sequence, without a framework. For a page, [`@scrollframe/react`](https://www.npmjs.com/package/@scrollframe/react) or [`@scrollframe/element`](https://www.npmjs.com/package/@scrollframe/element) is easier: they add the poster and the layout.
+
+```js
+import { ScrollSequence, parseManifest } from "@scrollframe/core";
+
+const manifest = parseManifest(await (await fetch("/sequence/manifest.json")).json());
+// `container` is as tall as the scroll takes; `canvas` is inside, in a `position: sticky` box.
+const sequence = new ScrollSequence({ container, canvas, manifest }).start();
+// When it leaves the page:
+sequence.destroy();
+```
+
+`container` spans the whole page, whatever the width of the element it is in. With `fullWidth: false`, its width is yours.
+
+## What it exports
+
+- `ScrollSequence`: the engine. Its options are the type `ScrollSequenceOptions`.
+- `parseManifest`: checks a `manifest.json` and returns it as a `SequenceManifest`, whose sets are `FrameSet` and `LightSet`. If something is wrong it throws a `ManifestError`.
+- `renderStageMarkup`: the poster as HTML, for a page rendered on the server. Its options are the type `PosterMarkupOptions`.
+
+`@scrollframe/core/internal` is only for the other Scrollframe packages. Do not use it: it can change in any version without notice.
+
+## More
+
+See the [scrollframe documentation](https://github.com/JavierCornejoLeal/scrollframe#readme), also for [the browsers it works in](https://github.com/JavierCornejoLeal/scrollframe#what-it-works-with).
 
 ## Downloads
 
