@@ -10,7 +10,7 @@ Branch fix/connection-loss, on top of fix/hidden-downloads. Risk: item 3 (shared
 
 ## Tasks
 - [x] T1 S1-S5 | parent | code, tests, docs
-- [ ] T2 S1-S5 | parent | browser comparison, independent verification, review
+- [x] T2 S1-S5 | parent | browser comparison, independent verification, review
 
 ## Log
 - L1: "Pero demos un producto casi perfecto por decirlo de alguna manera con pocos errores / Sigamos"
