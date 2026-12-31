@@ -155,13 +155,17 @@ test("React: installs @scrollframe/react for real with npm (the Windows shell pa
   assert.ok(existsSync(join(root, "src/components/HeroSequence.jsx")));
 });
 
+// Vite itself does not start with a Node older than 22.12. The CLI does, and every other test here runs with it.
+const [major, minor] = process.versions.node.split(".").map(Number);
+const skip = major === 22 && minor < 12 && "Vite needs Node 22.12 or later";
+
 // A6: what the CLI prints at the end is true in a real build behind a real server.
 for (const { name, option, out, url, wrong } of [
   { name: "standard", option: "", out: "public/sequence", url: "/sequence" },
   { name: "base", option: 'base: "/docs/",', out: "public/sequence", url: "/docs/sequence", wrong: "/sequence" },
   { name: "publicDir", option: 'publicDir: "static",', out: "static/sequence", url: "/sequence" },
 ]) {
-  test(`React + Vite, ${name}: builds, and the printed poster and frame URLs return images`, { timeout: 120_000 }, async (t) => {
+  test(`React + Vite, ${name}: builds, and the printed poster and frame URLs return images`, { timeout: 120_000, skip }, async (t) => {
     // Inside the consumer project, so the build resolves the installed packages.
     const root = mkdtempSync(join(import.meta.dirname, ".scaffold-build-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
