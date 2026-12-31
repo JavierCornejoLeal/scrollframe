@@ -34,15 +34,15 @@ async function start(node: string) {
   return process.exitCode;
 }
 
-it.each(["18.20.8", "20.19.0", "21.7.3"])("with Node %s it says which one it needs and loads nothing else", async (node) => {
+it.each(["18.20.8", "20.19.0", "21.7.3", "22.0.0", "22.11.0"])("with Node %s it says which one it needs and loads nothing else", async (node) => {
   expect(await start(node)).toBe(1);
   expect(stderr).toBe(
-    `Scrollframe needs Node.js 22 or later, and this is ${node}. Install a newer one from https://nodejs.org and run the command again.\n`,
+    `Scrollframe needs Node.js 22.12 or later, and this is ${node}. Install a newer one from https://nodejs.org and run the command again.\n`,
   );
   expect(run.loaded).toBe(0);
 });
 
-it.each(["22.0.0", "24.15.0", "100.0.0"])("with Node %s it runs, and ends with the exit code of the command", async (node) => {
+it.each(["22.12.0", "23.0.0", "24.15.0", "100.0.0"])("with Node %s it runs, and ends with the exit code of the command", async (node) => {
   expect(await start(node)).toBe(7);
   expect(run.runCli).toHaveBeenCalledWith(process.argv.slice(2), process);
   expect(stderr).not.toContain("Scrollframe needs");
@@ -50,5 +50,5 @@ it.each(["22.0.0", "24.15.0", "100.0.0"])("with Node %s it runs, and ends with t
 
 it("asks for the same version as package.json", () => {
   const { engines } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  expect(engines).toEqual({ node: ">=22" });
+  expect(engines).toEqual({ node: ">=22.12.0" });
 });

@@ -6,7 +6,7 @@ Installs the `scrollframe` command.
 npx @scrollframe/cli hero.mp4
 ```
 
-It needs Node.js 22 or later. It is only a command: there is nothing to import from it.
+It needs Node.js 22.12 or later. It is only a command: there is nothing to import from it.
 
 ## One video or one per screen
 

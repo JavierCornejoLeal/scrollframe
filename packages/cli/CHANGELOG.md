@@ -4,9 +4,9 @@
 
 ### Minor Changes
 
-- f25601c: It needs Node.js 22 or later. Node 20 no longer gets fixes. With an older one the command stops and says so.
+- f25601c: It needs Node.js 22.12 or later. Node 20 no longer gets fixes, and the first versions of Node 22 can hang when a command ends. With an older one the command stops and says so.
 
-  **What to change:** update Node.js if `node --version` says less than 22.
+  **What to change:** update Node.js if `node --version` says less than 22.12.
 
   The videos that `scrollframe edit` saves have the names of the options that take them: `hero-mobile.mp4`, for `--mobile`, and `hero-tablet.mp4`. The first one was `hero-phone.mp4`. One you already have is left as it is.
 
