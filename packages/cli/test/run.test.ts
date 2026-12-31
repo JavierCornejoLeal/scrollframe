@@ -107,12 +107,13 @@ describe("--force safety", () => {
     chmodSync(ffmpeg, 0o755);
     const outDir = join(scratch, "previous");
     mkdirSync(join(outDir, "mobile"), { recursive: true });
-    writeFileSync(join(outDir, "manifest.json"), "previous");
+    const manifest = JSON.stringify({ frameCount: 1, sets: [] });
+    writeFileSync(join(outDir, "manifest.json"), manifest);
     writeFileSync(join(outDir, "mobile", "frame-0000.webp"), "previous");
 
     const { io: cli } = io();
     expect(await runCli([video, "-o", outDir, "--force", "--ffmpeg", ffmpeg], cli)).toBe(1);
-    expect(readFileSync(join(outDir, "manifest.json"), "utf8")).toBe("previous");
+    expect(readFileSync(join(outDir, "manifest.json"), "utf8")).toBe(manifest);
     expect(readFileSync(join(outDir, "mobile", "frame-0000.webp"), "utf8")).toBe("previous");
     expect(readdirSync(outDir).sort()).toEqual(["manifest.json", "mobile"]);
   });

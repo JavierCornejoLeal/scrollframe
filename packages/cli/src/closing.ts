@@ -10,6 +10,17 @@ function quote(value: string): string | null {
   return /^[\p{L}\p{M}\p{N}_./:@+,=~ \\-]+$/u.test(value) && !value.endsWith("\\") ? `"${value}"` : null;
 }
 
+/** What was typed after the program's name, to copy it: `edit`, and `<video>` for all the rest when it cannot be quoted. */
+export function typedCommand(argv: string[], editing: boolean): string {
+  const quoted = argv.map((arg, index) => {
+    // The optional "%" of these two, which cmd could read as a variable.
+    const percentages = /^--(?:focus|zoom-out)$/.test(argv[index - 1] ?? "") || /^--(?:focus|zoom-out)=/.test(arg);
+    return quote(percentages ? arg.replaceAll("%", "") : arg);
+  });
+  if (!quoted.includes(null)) return quoted.join(" ");
+  return editing ? "edit <video>" : "<video>";
+}
+
 interface SetUp {
   framework: Framework;
   url: string;

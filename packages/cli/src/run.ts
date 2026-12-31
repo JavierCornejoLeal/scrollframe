@@ -1,12 +1,13 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openBrowser } from "./browser.js";
-import { checkDelivery, closeFramesOnly, retryCommand } from "./closing.js";
+import { checkDelivery, closeFramesOnly, retryCommand, typedCommand } from "./closing.js";
 import { decide } from "./decide.js";
 import { detectProject, type ProjectInfo } from "./detect.js";
 import { runEditor } from "./editor.js";
+import { downloadFfmpeg, ensureFfmpeg } from "./ffmpeg-missing.js";
 import { readText } from "./files.js";
-import { generateSequence } from "./generate.js";
+import { FfmpegNotFound, generateSequence } from "./generate.js";
 import { spawnCommand } from "./install.js";
 import { createPrompter } from "./prompt.js";
 import type { SequenceManifest } from "@scrollframe/core";
@@ -38,6 +39,8 @@ export interface RunDeps {
   runCommand(command: string, args: string[], cwd: string): Promise<void>;
   /** Opens an address in the person's browser; rejects when it cannot. */
   openBrowser(url: string): Promise<void>;
+  /** Downloads the bundled ffmpeg to `path`, after a yes; rejects with why not, or when `stop` aborts. */
+  downloadFfmpeg(path: string, stop: AbortSignal): Promise<void>;
 }
 
 function defaultDeps(io: CliIO): Omit<RunDeps, "ask"> {
@@ -48,6 +51,7 @@ function defaultDeps(io: CliIO): Omit<RunDeps, "ask"> {
     detect: detectProject,
     runCommand: spawnCommand,
     openBrowser,
+    downloadFfmpeg,
   };
 }
 
@@ -58,14 +62,14 @@ const reactSnippet = (manifestPath: string) =>
 type GenerateOutcome = { ok: true; manifestPath: string; manifest: SequenceManifest } | { ok: false; exitCode: number };
 
 /** Generates the frames, reporting a failure on stderr with its exit code. */
-async function runGenerate(options: GenerateOptions, io: CliIO, deps: RunDeps): Promise<GenerateOutcome> {
+async function runGenerate(options: GenerateOptions, io: CliIO, deps: RunDeps, typed: string): Promise<GenerateOutcome> {
   try {
     const { manifestPath, manifest } = await deps.generate(options, (line) => io.stdout.write(`${line}\n`));
     io.stdout.write(`\nDone: ${manifest.frameCount} frames -> ${manifestPath}\n\n`);
     return { ok: true, manifestPath, manifest };
   } catch (error) {
     if (error instanceof UsageError) {
-      io.stderr.write(`${error.message}\n`);
+      io.stderr.write(`${error instanceof FfmpegNotFound ? error.messageFor(typed) : error.message}\n`);
       return { ok: false, exitCode: 2 };
     }
     io.stderr.write(`Unexpected error: ${(error as Error).message}\n`);
@@ -75,11 +79,13 @@ async function runGenerate(options: GenerateOptions, io: CliIO, deps: RunDeps): 
 
 /** Runs the CLI and resolves with the exit code: 0 ok, 1 unexpected failure or cancelled, 2 usage error. */
 export async function runCli(argv: string[], io: CliIO, overrides: Partial<RunDeps> = {}): Promise<number> {
-  const prompter = createPrompter(io.stdin, io.stdout as NodeJS.WritableStream);
+  const stop = new AbortController();
+  const prompter = createPrompter(io.stdin, io.stdout as NodeJS.WritableStream, () => stop.abort());
   const deps: RunDeps = { ...defaultDeps(io), ...overrides };
   const ask = overrides.ask ?? prompter.ask;
   let parsed: ReturnType<typeof parseCommandLine>;
   const editing = isEditCommand(argv);
+  const typed = typedCommand(argv, editing);
   try {
     parsed = parseCommandLine(editing ? argv.slice(1) : argv);
   } catch (error) {
@@ -95,7 +101,10 @@ export async function runCli(argv: string[], io: CliIO, overrides: Partial<RunDe
   if (options.lossless) {
     io.stderr.write("Warning: --lossless frames are several times heavier and will hurt LCP.\n");
   }
-  if (editing) return runEditor(options, flags, io, deps);
+  const { confirm } = deps;
+  const askFfmpeg = confirm && !overrides.ask ? async (question: string) => ((await confirm(question)) ? "y" : null) : ask;
+  const ffmpegReady = () => ensureFfmpeg(options, typed, io, deps, askFfmpeg, stop.signal);
+  if (editing) return runEditor(options, flags, io, deps, typed, () => ffmpegReady().finally(prompter.close));
 
   // Without a person to ask and without --yes: exactly what the CLI always did, plus a hint.
   if (!flags.yes && !deps.interactive) {
@@ -104,7 +113,7 @@ export async function runCli(argv: string[], io: CliIO, overrides: Partial<RunDe
       io.stderr.write(`${setupFlag} sets up the project, which needs a terminal to confirm or --yes. Nothing was changed.\n`);
       return 2;
     }
-    const result = await runGenerate(options, io, deps);
+    const result = await runGenerate(options, io, deps, typed);
     if (!result.ok) return result.exitCode;
     io.stdout.write(reactSnippet(result.manifestPath));
     let hint: string | null = null;
@@ -164,6 +173,8 @@ export async function runCli(argv: string[], io: CliIO, overrides: Partial<RunDe
   // As given, until the answers correct them: a printed retry must repeat the corrections.
   let decidedFlags = flags;
   try {
+    const ended = await ffmpegReady();
+    if (ended !== null) return ended;
     if (project === null) {
       // An unreadable project must not block the frames.
       const plan = framesOnlyPlan(options, unreadable);
@@ -198,7 +209,7 @@ export async function runCli(argv: string[], io: CliIO, overrides: Partial<RunDe
     write("Cancelled. Nothing was changed.\n");
     return 1;
   }
-  return execute(chosen, { options, flags: decidedFlags, io, deps });
+  return execute(chosen, { options, flags: decidedFlags, io, deps, typed });
 }
 
 interface Invocation {
@@ -206,14 +217,15 @@ interface Invocation {
   flags: ScaffoldFlags;
   io: CliIO;
   deps: RunDeps;
+  typed: string;
 }
 
 /** Runs the confirmed plan. The last line it prints comes from what happened, not from the plan. */
 async function execute(plan: ScaffoldPlan, invocation: Invocation): Promise<number> {
-  const { flags, io, deps } = invocation;
+  const { flags, io, deps, typed } = invocation;
   const write = (text: string) => io.stdout.write(text);
 
-  const result = await runGenerate(plan.generate, io, deps);
+  const result = await runGenerate(plan.generate, io, deps, typed);
   if (!result.ok) return result.exitCode;
 
   if (plan.framework === null) {

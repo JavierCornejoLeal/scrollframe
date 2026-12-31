@@ -208,7 +208,7 @@ jobs:
           done
 
   # npm 12+ blocks dependency install scripts by default, so ffmpeg-static ships no binary.
-  # Proves the CLI explains it and that both documented fixes work. No ffmpeg on PATH.
+  # Proves the CLI explains it, also for `edit`, and that the commands it prints work. No ffmpeg on PATH.
   npm-blocked-scripts:
     name: cli e2e (npm 12, install scripts blocked)
     needs: package

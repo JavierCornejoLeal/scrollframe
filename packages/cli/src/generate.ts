@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -31,6 +31,7 @@ import {
   type Screen,
   type Size,
 } from "./options.js";
+import { printable } from "./printable.js";
 
 export interface GenerateResult {
   manifest: GeneratedManifest;
@@ -63,7 +64,7 @@ export function run(
  * Where ffmpeg-static says its binary is, or null when the package is missing or the platform
  * is unsupported. The path is returned even if its install script never downloaded the binary.
  */
-function bundledFfmpegPath(): string | null {
+export function bundledFfmpegPath(): string | null {
   try {
     return (createRequire(import.meta.url)("ffmpeg-static") as string | null) ?? null;
   } catch {
@@ -89,48 +90,145 @@ function bundledBinaryMissing(): boolean {
   return bundled !== null && !existsSync(bundled);
 }
 
-export function ffmpegNotFoundMessage(ffmpeg: string, bundledBinaryBlocked: boolean): string {
+/** The ways to get an ffmpeg by hand. `command` is what follows `scrollframe` in the one to copy. */
+export const otherFfmpegs = (command: string) =>
+  [
+    // A second package gives npx another cache entry: the blocked run left one without the binary.
+    `  npx --allow-scripts=ffmpeg-static -p "@scrollframe/cli" -p ffmpeg-static scrollframe ${command}`,
+    "  npm install-scripts approve ffmpeg-static && npm rebuild ffmpeg-static   (installed in a project)",
+    "  install ffmpeg on your system, or pass --ffmpeg <path>",
+  ].join("\n");
+
+export function ffmpegNotFoundMessage(ffmpeg: string, bundledBinaryBlocked: boolean, command = "<video>"): string {
   if (!bundledBinaryBlocked) return `ffmpeg not found ("${ffmpeg}"). Install ffmpeg or pass --ffmpeg <path>.`;
   return [
     "ffmpeg not found. The ffmpeg bundled with scrollframe (ffmpeg-static) was not downloaded, usually because",
     "its install script was blocked (npm 12+ blocks dependency install scripts by default). Fix it with one of:",
     "",
-    // A second package gives npx another cache entry: the blocked run left one without the binary.
-    '  npx --allow-scripts=ffmpeg-static -p "@scrollframe/cli" -p ffmpeg-static scrollframe <video>',
-    "  npm install-scripts approve ffmpeg-static && npm rebuild ffmpeg-static   (installed in a project)",
-    "  install ffmpeg on your system, or pass --ffmpeg <path>",
+    otherFfmpegs(command),
   ].join("\n");
 }
 
-const OWNED_ENTRIES = ["manifest.json", "mobile", "tablet", "desktop"];
-/** Newer than the others: a folder of that name is the user's unless a sequence is there. */
-const OWNED_WITH_MANIFEST = ["large", ...[...OWNED_ENTRIES.slice(1), "large"].map((name) => `${name}-light`)];
-
-/** Validates the output folder and returns the scrollframe-owned entries it already contains. */
-export async function findSequence(out: string): Promise<string[]> {
-  if (existsSync(out) && !(await stat(out)).isDirectory()) {
-    throw new UsageError(`Output path is not a folder: ${out}`);
+/** ffmpeg could not be started. The CLI, which knows what was typed, says it with `messageFor`. */
+export class FfmpegNotFound extends UsageError {
+  constructor(
+    private readonly ffmpeg: string,
+    private readonly blocked: boolean,
+  ) {
+    super(ffmpegNotFoundMessage(ffmpeg, blocked));
   }
-  const entries = existsSync(out) ? await readdir(out) : [];
-  const sequence = entries.includes("manifest.json");
-  return entries.filter((entry) => OWNED_ENTRIES.includes(entry) || (sequence && OWNED_WITH_MANIFEST.includes(entry)));
+  messageFor(command: string): string {
+    return ffmpegNotFoundMessage(this.ffmpeg, this.blocked, command);
+  }
 }
 
-/** Refuses to replace a folder of `out` that has one of the videos inside: it would be deleted with the old frames. */
-export async function checkOutside(out: string, videos: string[]): Promise<void> {
-  // An output that cannot be read is told where it is about to be replaced.
-  for (const entry of await findSequence(out).catch(() => [])) {
-    const replaced = join(out, entry);
+const OWNED_ENTRIES = ["manifest.json", "mobile", "tablet", "desktop"];
+const LARGE = "large"; // came after the others
+/** Every name that a sequence can have in its folder. */
+const NAMES = [...OWNED_ENTRIES, LARGE, ...[...OWNED_ENTRIES.slice(1), LARGE].map((name) => `${name}-light`)];
+/** What a system leaves in any folder. */
+const isLitter = (file: string) => file.startsWith("._") || [".ds_store", "thumbs.db", "desktop.ini"].includes(file.toLowerCase());
+
+/** Something in the output with a name of a sequence. An `empty` folder can be used by anyone. */
+interface Entry {
+  name: string;
+  whose: "sequence" | "empty" | "user";
+  /** What makes a folder the user's. Empty when it is not a folder or cannot be read. */
+  foreign: string[];
+}
+
+/** The manifest of an output, or null when it is not one of a sequence: a web app has a manifest.json too. */
+async function readSequence(out: string): Promise<unknown> {
+  try {
+    // Some editors save a byte order mark, which JSON.parse refuses.
+    const manifest = JSON.parse((await readFile(join(out, "manifest.json"), "utf8")).replace(/^\uFEFF/, ""));
+    const { frameCount, sets } = manifest;
+    return typeof frameCount === "number" && Array.isArray(sets) && sets.every((set) => typeof set?.dir === "string") ? manifest : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whose an entry of the output is, by what it has and not by its name, or null when there is none. */
+async function whoseIs(out: string, name: string): Promise<Entry | null> {
+  const users = (foreign: string[] = []): Entry => ({ name, whose: "user", foreign });
+  // Asked by name instead of listing `out`: the system knows whether case matters.
+  const found = await lstat(join(out, name)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw error;
+  });
+  if (!found) return null;
+  if (name === "manifest.json") return found.isFile() && (await readSequence(out)) ? { name, whose: "sequence", foreign: [] } : users();
+  if (!found.isDirectory()) return users();
+  const files = await readdir(join(out, name), { withFileTypes: true }).catch(() => null);
+  if (!files) return users();
+  let whose: Entry["whose"] = "empty";
+  const foreign: string[] = [];
+  for (const file of files) {
+    if (file.isFile() && /^(frame-\d+|poster)\.webp$/.test(file.name)) whose = "sequence";
+    else if (!file.isFile() || !isLitter(file.name)) foreign.push(file.name);
+  }
+  return foreign.length > 0 ? users(foreign.sort()) : { name, whose, foreign };
+}
+
+async function entriesOf(out: string): Promise<Entry[]> {
+  if (existsSync(out) && !(await stat(out)).isDirectory()) throw new UsageError(`Output path is not a folder: ${out}`);
+  const entries = (await Promise.all(NAMES.map((name) => whoseIs(out, name)))).filter((entry) => entry !== null);
+  // Other programs export images named like frames too. Every version that made the newer folders also wrote a manifest.
+  if (!entries.some(({ name, whose }) => name === "manifest.json" && whose === "sequence")) {
+    for (const entry of entries) if (entry.whose === "sequence" && !OWNED_ENTRIES.includes(entry.name)) entry.whose = "user";
+  }
+  return entries;
+}
+
+/** The entries of a sequence that `out` already contains. */
+export async function findSequence(out: string): Promise<string[]> {
+  return (await entriesOf(out)).filter(({ whose }) => whose === "sequence").map(({ name }) => name);
+}
+
+/** What the output is checked for: the frames of the main video, and the screens' own videos, once their sizes are known. */
+type OutputOptions = Pick<GenerateOptions, "input" | "out" | "force" | "widths" | "quality" | "auto" | "lightSets" | Screen>;
+type OwnSizes = Partial<Record<Screen, Size>>;
+
+/** The names the new sequence takes. Until the sizes are known, only those it takes whatever they are. */
+function neededNames(options: OutputOptions, frame?: Size, own: OwnSizes = {}): string[] {
+  // The smallest portrait video gives the fewest sets, and any other one gives those too.
+  const smallest: Size = { width: 2, height: 4 };
+  const { width, height } = frame ?? smallest;
+  const videos: OwnSizes = {};
+  for (const screen of SCREENS) if (options[screen] !== undefined) videos[screen] = own[screen] ?? smallest;
+  const { sets, lightSets } = planOutputSets(options, width, height, videos);
+  return ["manifest.json", ...sets.map(({ dir }) => dir), ...lightSets.map(({ dir }) => dir)];
+}
+
+/** Refuses what would lose something of the user's: one of the videos, or whatever has a name that is needed. */
+async function refuseLoss(entries: Entry[], options: OutputOptions, needed: string[]): Promise<void> {
+  const videos = [options.input, ...SCREENS.flatMap((screen) => options[screen] ?? [])];
+  for (const { name, whose, foreign } of entries) {
+    if (whose === "user" && !needed.includes(name)) continue; // it stays where it is
+    const replaced = join(options.out, name);
     // Real paths, as the system writes them: neither links nor case can hide it.
-    const folder = await realpath(replaced).catch(() => null);
-    if (folder === null) continue; // a broken link has nothing inside
+    const folder = await realpath(replaced).catch(() => null); // a broken link has nothing inside
     for (const video of videos) {
-      if (!(await realpath(video)).startsWith(folder + sep)) continue;
+      if (folder === null || !(await realpath(video).catch(() => "")).startsWith(folder + sep)) continue;
       throw new UsageError(
         `The video ${video} is inside ${replaced}, a folder that the new frames replace, so it would be deleted. Move the video or choose another folder with -o.`,
       );
     }
+    if (whose !== "user") continue;
+    const other = "choose another folder with -o.";
+    if (name === "manifest.json") throw new UsageError(`${replaced} is not Scrollframe's, and the new frames need that name. C${other.slice(1)}`);
+    if (foreign.length === 0) throw new UsageError(`${replaced} is not Scrollframe's, and the new frames need that name. Move it or ${other}`);
+    const more = foreign.length > 3 ? ` and ${foreign.length - 3} more` : "";
+    const files = foreign.slice(0, 3).map((file) => printable(file)).join(", ") + more;
+    throw new UsageError(`${replaced} has files that are not Scrollframe's (${files}), and the new frames need that name. Move them or ${other}`);
   }
+}
+
+/** Refuses an output where the new frames would replace something of the user's, as far as it is known from the sizes given. */
+export async function checkOutside(options: OutputOptions, frame?: Size, own?: OwnSizes): Promise<void> {
+  // An output that cannot be read is told where it is about to be replaced.
+  await refuseLoss(await entriesOf(options.out).catch(() => []), options, neededNames(options, frame, own));
 }
 
 /**
@@ -155,19 +253,27 @@ async function removeEmpty(out: string, first: string): Promise<void> {
   }
 }
 
-/** The same, refusing to replace a sequence without --force. */
-async function checkOutput(out: string, force: boolean): Promise<string[]> {
-  const owned = await findSequence(out);
-  if (owned.length > 0 && !force) {
+/**
+ * The same, refusing to replace a sequence without --force. Resolves with what the new sequence replaces,
+ * and with whether something of the user's has a name that it may need.
+ */
+async function checkOutput(options: OutputOptions, frame?: Size, own?: OwnSizes): Promise<{ previous: string[]; doubt: boolean }> {
+  const { out, force } = options;
+  const entries = await entriesOf(out);
+  const needed = neededNames(options, frame, own);
+  await refuseLoss(entries, options, needed);
+  if (!force && entries.some(({ whose }) => whose === "sequence")) {
     throw new UsageError(`${out} already contains a sequence. Use --force to overwrite it.`);
   }
-  return owned;
+  // An empty folder is in the way too: Windows does not rename over it.
+  const replaced = entries.filter(({ name, whose }) => whose === "sequence" || (whose === "empty" && needed.includes(name)));
+  return { previous: replaced.map(({ name }) => name), doubt: entries.some(({ whose }) => whose === "user") };
 }
 
 /** The `blockOverscroll` a user turned on by hand in the sequence about to be replaced; false without a valid one. */
 async function previousBlockOverscroll(out: string): Promise<boolean> {
   try {
-    return parseManifest(JSON.parse(await readFile(join(out, "manifest.json"), "utf8"))).blockOverscroll === true;
+    return parseManifest(await readSequence(out)).blockOverscroll === true;
   } catch {
     return false;
   }
@@ -276,7 +382,7 @@ interface Interruption {
  * still being encoded on other threads, which can write into it afterwards; the caller removes it
  * once nothing writes any more, then re-raises the signal. A second signal acts at once.
  */
-function watchInterrupts(child: () => ChildProcess | null): Interruption {
+export function watchInterrupts(child: () => ChildProcess | null): Interruption {
   let received: NodeJS.Signals | null = null;
   const stop = () => {
     for (const signal of INTERRUPTS) process.off(signal, interrupt);
@@ -502,7 +608,7 @@ export async function probeVideo(
   } catch {
     // Only the automatic fallback can be explained by a blocked ffmpeg-static install.
     const fellBack = !explicitFfmpeg && !process.env.FFMPEG_PATH;
-    throw new UsageError(ffmpegNotFoundMessage(ffmpeg, fellBack && bundledBinaryMissing()));
+    throw new FfmpegNotFound(ffmpeg, fellBack && bundledBinaryMissing());
   }
   const duration = parseDuration(probe.stderr);
   if (duration === null) throw new UsageError(`Could not read the video duration of ${input}.`);
@@ -606,7 +712,7 @@ export async function generateSequence(
   }
   if (options.focus && !adaptive) throw new UsageError(FOCUS_WITH_WIDTHS);
   if (options.zoomOut && !adaptive) throw new UsageError(ZOOM_WITH_WIDTHS);
-  await checkOutside(options.out, [options.input, ...sources.map((source) => source.file)]);
+  await checkOutside(options);
   const { ffmpeg, duration, rate } = await probeVideo(options.input, options.ffmpeg);
 
   // Asking for more frames than the source has only duplicates frames (more bytes, no smoother motion).
@@ -618,8 +724,16 @@ export async function generateSequence(
     log(`The video only has ${planned} frames; extracting ${planned} instead of ${options.frames}.`);
   }
 
-  const previous = await checkOutput(options.out, options.force);
+  const { doubt } = await checkOutput(options);
   const scale = adaptive ? ADAPTIVE_SCALE : scaleTo(options.widths[2]);
+  let size: Size | undefined;
+  if (doubt && adaptive) {
+    // Whether the user's things are in the way depends on the size of the video: only then is it looked at first.
+    const measured = await decode(ffmpeg, options.input, () => {}, ["-vf", scale, "-frames:v", "1"]);
+    if (!measured) throw new UsageError(`Could not read the video: ${options.input}`);
+    size = measured;
+    await checkOutside(options, size);
+  }
   const { read, sampling } = await readSources(
     sources,
     {
@@ -636,6 +750,7 @@ export async function generateSequence(
   const { frames, filter } = sampling;
   const own: Partial<Record<Screen, Size>> = {};
   for (const [source, decoded] of read) for (const screen of source.screens) own[screen] = decoded;
+  if (size && sources.length > 0) await checkOutside(options, size, own);
   const zooms = await limitZooms(options, { ffmpeg, duration, rate }, measured, log);
   const firstMade = firstMissing(options.out);
   await mkdir(options.out, { recursive: true });
@@ -733,6 +848,7 @@ export async function generateSequence(
     log(`Extracting ${frames} frames from ${duration.toFixed(2)}s of video...`);
     const mainEncodings = () => encodings.filter((set) => set.path === mainPath);
     const count = await extract(options.input, filter, frames, mainEncodings, async (frame) => {
+      size = frame;
       const planned = planOutputSets(options, frame.width, frame.height, own);
       const encodingOf = (set: { name: string; dir: string; quality: number } & Size, cut: PlannedSet): Encoding => {
         const video = sources.find((source) => source.screens.some((screen) => screen === cut.whole));
@@ -789,6 +905,8 @@ export async function generateSequence(
       ...(options.auto ? { scrollLength: scrollLengthFor(duration) } : {}),
     };
     await writeFile(join(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    // Again: making the frames takes minutes, and something of the user's may be there now.
+    const { previous } = await checkOutput(options, size, own);
     interruption.stop(); // the swap restores on its own, and needs staging until it ends
     if (interruption.signal) throw interrupted(interruption.signal);
     await swapIntoPlace(options.out, staging, previous);

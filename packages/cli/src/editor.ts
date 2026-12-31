@@ -5,7 +5,7 @@ import { closeFramesOnly, ordinaryCommand, retryCommand } from "./closing.js";
 import { zoomLimit, type Framing } from "../editor/framing.js";
 import { SCREEN_NAME, checkWritable, cropVideos, croppedPath, isThere } from "./crop-video.js";
 import { startEditorServer, type EditorRequest, type EditorServer, type EditorState } from "./editor-server.js";
-import { INTERRUPTS, checkOutside, findSequence } from "./generate.js";
+import { FfmpegNotFound, INTERRUPTS, checkOutside, findSequence } from "./generate.js";
 import { SCREENS, UsageError, focusOf, pathOf, type GenerateOptions, type ScaffoldFlags, type Screen } from "./options.js";
 import { readPreview, type Preview } from "./preview.js";
 import type { CliIO, RunDeps } from "./run.js";
@@ -115,8 +115,18 @@ function watchSession(onStop: () => void): Interruption {
   };
 }
 
-/** `scrollframe edit <video>`: resolves with the exit code when the page is closed or on Ctrl+C. */
-export async function runEditor(given: GenerateOptions, flags: ScaffoldFlags, io: CliIO, deps: RunDeps): Promise<number> {
+/**
+ * `scrollframe edit <video>`: resolves with the exit code when the page is closed or on Ctrl+C.
+ * `typed` is the command, to repeat it; `prepare` runs once nothing is wrong with it, and may end the run.
+ */
+export async function runEditor(
+  given: GenerateOptions,
+  flags: ScaffoldFlags,
+  io: CliIO,
+  deps: RunDeps,
+  typed: string,
+  prepare: () => Promise<number | null>,
+): Promise<number> {
   const write = (text: string) => io.stdout.write(text);
   const fail = (message: string, code: number) => {
     io.stderr.write(`${message}\n`);
@@ -128,11 +138,13 @@ export async function runEditor(given: GenerateOptions, flags: ScaffoldFlags, io
 
   const plan = planFrames(given, flags, deps);
   try {
-    await checkOutside(plan.generate.out, [given.input]);
+    await checkOutside(plan.generate);
   } catch (error) {
     if (error instanceof UsageError) return fail(`${error.message}\nNothing was changed.`, 2);
     throw error;
   }
+  const ended = await prepare();
+  if (ended !== null) return ended;
   let finish!: () => void;
   const finished = new Promise<void>((resolve) => (finish = resolve));
   const interruption = watchSession(() => finish());
@@ -148,12 +160,19 @@ export async function runEditor(given: GenerateOptions, flags: ScaffoldFlags, io
         write("Nothing was changed.\n");
         return 1;
       }
+      if (error instanceof FfmpegNotFound) return fail(error.messageFor(typed), 2);
       return error instanceof UsageError ? fail(error.message, 2) : fail(`Unexpected error: ${(error as Error).message}`, 1);
     }
     if (preview.images.length === 0) {
       const command = ordinaryCommand({ ...plan.generate, focus: undefined, zoomOut: undefined }, flags);
       const how = command ? `with:\n  ${command}` : "with the same command without edit.";
       return fail(`${given.input} needs no crop: phones and tablets use the whole video. Make its frames ${how}`, 2);
+    }
+    try {
+      await checkOutside(plan.generate, preview.frame); // now with the names that depend on the video
+    } catch (error) {
+      if (error instanceof UsageError) return fail(`${error.message}\nNothing was changed.`, 2);
+      throw error;
     }
 
     const session = createSession(plan, flags, preview, interruption, io, deps, () => {
@@ -245,6 +264,7 @@ function createSession(
   async function alreadyThere({ videos, replace }: EditorRequest): Promise<{ names: string[]; there: string[] }> {
     const names: string[] = [];
     const there: string[] = [];
+    await checkOutside(options, preview.frame); // it may have got there with the page open
     const sequence = await findSequence(options.out);
     if (sequence.length > 0 && !made) names.push(folder);
     if (videos) {
