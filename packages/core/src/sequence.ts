@@ -258,6 +258,10 @@ export class ScrollSequence {
   /** A short sequence is out of the preload margin: no download starts. */
   private paused = false;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The tab was shown again and no render has read where the scroll is yet: no download starts. */
+  private returning = false;
+  /** The next download is the frame where the scroll is then, when missing. */
+  private scrollFirst = false;
 
   constructor(options: ScrollSequenceOptions) {
     // `??`, so that a wrapper passing undefined gets the default.
@@ -319,7 +323,7 @@ export class ScrollSequence {
     window.addEventListener("scroll", this.schedule, { passive: true });
     window.addEventListener("resize", this.handleResize, { passive: true });
     window.addEventListener("online", this.handleOnline);
-    this.options.container.ownerDocument.addEventListener("visibilitychange", this.schedule);
+    this.options.container.ownerDocument.addEventListener("visibilitychange", this.handleVisibility);
     this.schedule();
     return this;
   }
@@ -332,7 +336,7 @@ export class ScrollSequence {
     window.removeEventListener("scroll", this.schedule);
     window.removeEventListener("resize", this.handleResize);
     window.removeEventListener("online", this.handleOnline);
-    this.options.container.ownerDocument.removeEventListener("visibilitychange", this.schedule);
+    this.options.container.ownerDocument.removeEventListener("visibilitychange", this.handleVisibility);
     this.cancelRetry();
     cancelAnimationFrame(this.rafId);
     this.releaseFrames();
@@ -425,6 +429,11 @@ export class ScrollSequence {
     this.schedule();
   };
 
+  private readonly handleVisibility = (): void => {
+    if (this.options.container.ownerDocument.visibilityState === "visible") this.returning = true;
+    this.schedule();
+  };
+
   private readonly handleOnline = (): void => {
     // Before the section was near, nothing failed and no retry is pending: replanning does nothing.
     this.cancelRetry();
@@ -489,6 +498,11 @@ export class ScrollSequence {
       ? 0
       : this.scrollVelocity + (this.scrollMoved / elapsed - this.scrollVelocity) * VELOCITY_WEIGHT;
     this.scrollTarget = scrollTarget;
+    // The scroll may have gone anywhere while the tab was hidden, with no render to follow it.
+    if (this.returning) {
+      this.returning = false;
+      this.scrollFirst = this.near;
+    }
     if (this.startedAt !== null && !this.scrolled && target !== this.startedAt) {
       this.scrolled = true;
       this.stopRefinement();
@@ -585,6 +599,10 @@ export class ScrollSequence {
       }
       return index;
     };
+    // Once, on return to the tab: where the scroll is, before the rest of the order.
+    const scrollFirst = this.scrollFirst;
+    this.scrollFirst = false;
+    if (scrollFirst && missing(this.scrollTarget)) return this.scrollTarget;
     // What the scroll already fetched is skipped.
     while (this.queue.length > 0 && !missing(this.queue[0]!)) this.queue.shift();
     // Even coverage comes first (every 4th frame of a short sequence, the coarse pass of a long one), so
@@ -625,7 +643,7 @@ export class ScrollSequence {
    * from where the scroll is then.
    */
   private download(): void {
-    if (this.options.container.ownerDocument.visibilityState === "hidden") return;
+    if (this.returning || this.options.container.ownerDocument.visibilityState === "hidden") return;
     while (this.requested.size < this.options.concurrency) {
       const index = this.nextDownload();
       if (index === undefined) return;

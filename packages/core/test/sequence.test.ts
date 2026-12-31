@@ -1145,6 +1145,96 @@ describe("fluid scrolling", () => {
       expect(drawn()).toBe(120);
     });
 
+    it("on return before the first pass is complete, downloads the missing frame the scroll went to first, once, and shows it", async () => {
+      create({ manifest: short(235), smoothing: undefined }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      flushFrames();
+      expect(FakeImage.requests).toHaveLength(6);
+      setVisibility("hidden");
+      await settleAll(); // in flight when hidden; no animation frame runs in a hidden tab
+      FakeImage.requests = [];
+      scrollTo(118 / 234);
+      await flush();
+      expect(FakeImage.requests).toEqual([]);
+      setVisibility("visible");
+      flushFrames();
+      expect(FakeImage.requests.map(at)[0]).toBe(118);
+      expect(FakeImage.requests).toHaveLength(6); // within the concurrency
+      for (let i = 0; i < 100 && drawn() !== 118; i++) {
+        await settleAll();
+        flushFrames();
+        await flush();
+      }
+      expect(drawn()).toBe(118);
+      expect(count(118)).toBe(1);
+      expect(duplicates()).toEqual([]);
+    });
+
+    it.each(["before the next render", "after it", "after leaving the margin", "while it downloads"])(
+      "on return with every slot busy, only the latest place of the scroll goes first: a slot frees %s",
+      async (when) => {
+        create({ manifest: short(235) }).engine.start();
+        const observer = FakeObserver.instances[0]!;
+        observer.intersect();
+        await flush();
+        flushFrames();
+        const freeSlot = async (): Promise<void> => {
+          [...FakeImage.pending.values()][0]!.resolve();
+          await flush();
+        };
+        for (const index of [87, 118]) {
+          setVisibility("hidden");
+          scrollTo(index / 234);
+          setVisibility("visible");
+          if (when !== "before the next render") flushFrames();
+        }
+        expect(FakeImage.requests).toHaveLength(6);
+
+        if (when === "after leaving the margin") {
+          observer.callback([{ isIntersecting: false }]);
+          await freeSlot();
+          expect(FakeImage.requests).toHaveLength(6);
+          scrollTo(0);
+          flushFrames();
+          observer.intersect();
+          expect(FakeImage.requests).toHaveLength(7);
+          expect(count(118)).toBe(0);
+          return;
+        }
+        await freeSlot();
+        flushFrames();
+        expect(FakeImage.requests.map(at).slice(6)).toEqual([118]);
+        if (when === "while it downloads") {
+          setVisibility("hidden");
+          await freeSlot();
+          setVisibility("visible");
+          flushFrames();
+          expect(count(118)).toBe(1);
+          expect(duplicates()).toEqual([]);
+        }
+      },
+    );
+
+    it("hidden again before the render, then shown: downloads resume at the scroll", async () => {
+      create({ manifest: short(235) }).engine.start();
+      FakeObserver.instances[0]!.intersect();
+      await flush();
+      flushFrames();
+      setVisibility("hidden");
+      await settleAll();
+      setVisibility("visible");
+      window.dispatchEvent(new Event("online"));
+      setVisibility("hidden");
+      flushFrames();
+      expect(FakeImage.requests).toHaveLength(6);
+      scrollTo(118 / 234);
+      setVisibility("visible");
+      flushFrames();
+      expect(FakeImage.requests).toHaveLength(12);
+      expect(at(FakeImage.requests[6]!)).toBe(118);
+    });
+
     it("neither online nor a resize starts downloads while hidden", async () => {
       create({ manifest: short(240) }).engine.start();
       FakeObserver.instances[0]!.intersect();
