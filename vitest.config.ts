@@ -1,10 +1,15 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
+const source = (file: string) => fileURLToPath(new URL(`./packages/core/src/${file}`, import.meta.url));
+
 export default defineConfig({
   resolve: {
     // Tests run against sources, so no build step is needed first.
-    alias: { "@scrollframe/core": fileURLToPath(new URL("./packages/core/src/index.ts", import.meta.url)) },
+    alias: [
+      { find: /^@scrollframe\/core$/, replacement: source("index.ts") },
+      { find: /^@scrollframe\/core\/internal$/, replacement: source("internal.ts") },
+    ],
   },
   test: {
     include: ["packages/*/test/**/*.test.ts", "packages/*/test/**/*.test.tsx"],

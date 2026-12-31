@@ -21,6 +21,10 @@ The prepared project is a snapshot. After you edit anything under `e2e/fixture/t
 cp <repo>/e2e/fixture/tests/* "$WORK/tests/"
 ```
 
+## React 18 and 19
+
+`hydrate/` is a page rendered on the server with `react-dom/server` and hydrated in the browser, both with the development build of React, which reports whatever differs. `prepare.mjs` also copies it as `react18/` and installs React 18 inside, so npm checks the range that `@scrollframe/react` accepts. `npm run build` builds both, and fails if React warns on the server; `tests/react-versions.spec.mjs` opens them.
+
 ## Crop editor
 
 `tests/editor.spec.mjs` starts the installed `scrollframe edit` on a copy of `input.mp4` in its own temp folder, moves the frames, generates, and checks that the printed command gives the same files. It does the same with a frame that moves and is zoomed out, and compares the limit shown with the one the CLI says. It does not use the preview server.

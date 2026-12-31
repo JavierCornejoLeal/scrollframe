@@ -16,20 +16,15 @@
   "bin": {
     "scrollframe": "./dist/cli.js"
   },
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
     "editor"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "keywords": [
     "scroll",
@@ -40,12 +35,12 @@
     "cli"
   ],
   "scripts": {
-    "build": "tsup src/index.ts src/cli.ts --format esm --dts --clean --target node20",
+    "build": "tsup src/cli.ts --format esm --clean --target node22",
     "typecheck": "tsc --noEmit -p .",
     "prepublishOnly": "node ../../scripts/require-pnpm-publish.mjs"
   },
   "dependencies": {
-    "@scrollframe/core": "workspace:^",
+    "@scrollframe/core": "workspace:*",
     "ffmpeg-static": "^5.2.0",
     "sharp": "^0.34.0"
   }

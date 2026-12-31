@@ -5,20 +5,8 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { parseManifest } from "@scrollframe/core";
-import {
-  UsageError,
-  deriveBaseUrl,
-  type GenerateOptions,
-  generateSequence,
-  parseCliArgs,
-  parseDuration,
-  resolveFfmpeg,
-  ffmpegNotFoundMessage,
-  framesFor,
-  planAdaptiveSets,
-  samplingFps,
-  scrollLengthFor,
-} from "../src/index.js";
+import { generateSequence, resolveFfmpeg, ffmpegNotFoundMessage } from "../src/generate.js";
+import { UsageError, deriveBaseUrl, type GenerateOptions, parseCliArgs, parseDuration, framesFor, planAdaptiveSets, samplingFps, scrollLengthFor } from "../src/options.js";
 
 describe("parseCliArgs", () => {
   it("applies defaults", () => {

@@ -8,7 +8,9 @@ import sharp from "sharp";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { openBrowser, openCommand } from "../src/browser.js";
 import { cropBox, cropVideos } from "../src/crop-video.js";
-import { HELP, generateSequence, parseCliArgs, resolveFfmpeg, runCli, type GenerateOptions, type RunDeps } from "../src/index.js";
+import { generateSequence, resolveFfmpeg } from "../src/generate.js";
+import { HELP, parseCliArgs, type GenerateOptions } from "../src/options.js";
+import { runCli, type RunDeps } from "../src/run.js";
 
 const ffmpeg = resolveFfmpeg();
 const hasFfmpeg = spawnSync(ffmpeg, ["-version"]).status === 0;
@@ -331,7 +333,7 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       expect(session).toEqual({
         video: "clip.mp4",
         folder: `${at("told")}/`,
-        videos: ["clip-phone.mp4", "clip-tablet.mp4"],
+        videos: ["clip-mobile.mp4", "clip-tablet.mp4"],
         images: 10,
         ratio: 640 / 360,
         frame: { width: 640, height: 360 },
@@ -378,7 +380,7 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
     it("a screen that needs no crop has no frame and no video", async () => {
       const cli = await edit([at("almost.mp4"), "-o", at("told")]);
       const session = await cli.session();
-      expect([session.screens.mobile === null, session.screens.tablet, session.videos]).toEqual([false, null, ["almost-phone.mp4"]]);
+      expect([session.screens.mobile === null, session.screens.tablet, session.videos]).toEqual([false, null, ["almost-mobile.mp4"]]);
       await cli.end();
     });
   });
@@ -553,6 +555,23 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       await cli.end();
       expect(cli.out.stdout).toContain(" --focus 30 --frames ");
     });
+  });
+
+  it("--force is for the frames: a video that is there is only replaced after asking, except its own", async () => {
+    mkdirSync(at("own"));
+    cpSync(video, at("own/clip.mp4"));
+    writeFileSync(at("own/clip-mobile.mp4"), "the person's own video for phones");
+    const cli = await edit([at("own/clip.mp4"), "-o", at("own/out"), "-f", "4", "--force"]);
+    expect(await cli.generate()).toMatch(/^Done/);
+    const frames = files(at("own/out"));
+    expect(await cli.generate({ videos: true, focus: { mobile: 20, tablet: 20 } })).toEqual({ exists: ["clip-mobile.mp4"] });
+    expect(readFileSync(at("own/clip-mobile.mp4"), "utf8")).toBe("the person's own video for phones");
+    expect(existsSync(at("own/clip-tablet.mp4"))).toBe(false);
+    expect(files(at("own/out"))).toEqual(frames);
+    expect(await cli.generate({ videos: true, replace: true })).toMatch(/^Done/);
+    expect(readFileSync(at("own/clip-mobile.mp4")).length).toBeGreaterThan(500);
+    expect(await cli.generate({ videos: true })).toMatch(/^Done/);
+    await cli.end();
   });
 
   describe("a video inside what would be replaced", () => {
@@ -740,8 +759,8 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       );
       expect(cli.page.states.some((state) => /^the phone video: \d+%$/.test(state.doing))).toBe(true);
       expect(await cli.end()).toBe(0);
-      expect(readdirSync(at("videos")).sort()).toEqual(["clip-phone.mp4", "clip-tablet.mp4", "clip.mp4"]);
-      for (const [name, size, seen] of [["phone", "216x360", "RRR"], ["tablet", "288x360", "GBB"]] as const) {
+      expect(readdirSync(at("videos")).sort()).toEqual(["clip-mobile.mp4", "clip-tablet.mp4", "clip.mp4"]);
+      for (const [name, size, seen] of [["mobile", "216x360", "RRR"], ["tablet", "288x360", "GBB"]] as const) {
         const file = at("videos", `clip-${name}.mp4`);
         expect(about(file)).toMatch(new RegExp(`Video: h264.*yuv420p.*${size}`));
         expect(about(file)).not.toContain("Audio:");
@@ -758,14 +777,14 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       const cli = await edit([folder("sound", odd), "-o", at("none"), "-f", "4", "--force"]);
       expect(await cli.generate({ videos: true, focus: { mobile: 100, tablet: 0 } })).toMatch(/^Done/);
       await cli.end();
-      expect(about(at("sound/clip-phone.mp4"))).toMatch(/Video: h264.*yuv420p.*216x360[\s\S]*Audio: aac/);
-      expect(await colours(frame(at("sound/clip-phone.mp4")))).toBe("BBB");
+      expect(about(at("sound/clip-mobile.mp4"))).toMatch(/Video: h264.*yuv420p.*216x360[\s\S]*Audio: aac/);
+      expect(await colours(frame(at("sound/clip-mobile.mp4")))).toBe("BBB");
 
       const turned = await edit([folder("turned", at("rotated.mp4")), "-o", at("none"), "-f", "4", "--force"]);
       expect(await turned.generate({ videos: true })).toMatch(/^Done/);
       await turned.end();
-      expect(about(at("turned/clip-phone.mp4"))).toMatch(/108x180/);
-      expect(about(at("turned/clip-phone.mp4"))).not.toContain("rotation");
+      expect(about(at("turned/clip-mobile.mp4"))).toMatch(/108x180/);
+      expect(about(at("turned/clip-mobile.mp4"))).not.toContain("rotation");
     });
 
     it("a video larger than the frames keeps its own height", async () => {
@@ -773,7 +792,7 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       const cli = await edit([folder("huge", at("huge.mp4")), "-o", at("none"), "-f", "2", "--force"]);
       expect(await cli.generate({ videos: true, focus: { mobile: 100, tablet: 0 } })).toMatch(/^Done/);
       await cli.end();
-      expect(about(at("huge/clip-phone.mp4"))).toContain("1296x2160");
+      expect(about(at("huge/clip-mobile.mp4"))).toContain("1296x2160");
       expect(about(at("huge/clip-tablet.mp4"))).toContain("1728x2160");
     });
 
@@ -805,6 +824,17 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       expect(readFileSync(input)).toEqual(readFileSync(video));
     });
 
+    it("leaves a -phone video of an earlier version as it is, also with --force", async () => {
+      const input = folder("earlier");
+      writeFileSync(at("earlier/clip-phone.mp4"), "earlier");
+      const cli = await edit([input, "-o", at("none"), "-f", "4", "--force"]);
+      expect((await cli.session()).videos).toEqual(["clip-mobile.mp4", "clip-tablet.mp4"]);
+      expect(await cli.generate({ videos: true, replace: true })).toMatch(/^Done/);
+      await cli.end();
+      expect(readdirSync(at("earlier")).sort()).toEqual(["clip-mobile.mp4", "clip-phone.mp4", "clip-tablet.mp4", "clip.mp4"]);
+      expect(readFileSync(at("earlier/clip-phone.mp4"), "utf8")).toBe("earlier");
+    });
+
     it("a file that appears meanwhile is not replaced, and neither video is written", async () => {
       const input = folder("appears");
       const generate: RunDeps["generate"] = async (options, log, progress) => {
@@ -823,13 +853,13 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
 
     it("when the second video cannot be moved into place, both stay as they were", async () => {
       const input = folder("half");
-      writeFileSync(at("half/clip-phone.mp4"), "old phone");
+      writeFileSync(at("half/clip-mobile.mp4"), "old phone");
       writeFileSync(at("half/clip-tablet.mp4"), "old tablet");
       const crop = { shape: { width: 216, height: 360 }, focus: [50, 50] as const, zoom: 0, gaps: { top: 0, bottom: 0 } };
       const work = cropVideos({
         ffmpeg, input, duration: 1, frames: 4,
         crops: [{ screen: "mobile", ...crop }, { screen: "tablet", ...crop }],
-        replace: new Set([at("half/clip-phone.mp4"), at("half/clip-tablet.mp4")]),
+        replace: new Set([at("half/clip-mobile.mp4"), at("half/clip-tablet.mp4")]),
         started: () => {}, check: () => {}, progress: () => {},
         fs: {
           rm,
@@ -840,28 +870,28 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
         },
       });
       await expect(work).rejects.toThrow("EBUSY: locked");
-      expect(readdirSync(at("half")).sort()).toEqual(["clip-phone.mp4", "clip-tablet.mp4", "clip.mp4"]);
-      expect([readFileSync(at("half/clip-phone.mp4"), "utf8"), readFileSync(at("half/clip-tablet.mp4"), "utf8")]).toEqual(["old phone", "old tablet"]);
+      expect(readdirSync(at("half")).sort()).toEqual(["clip-mobile.mp4", "clip-tablet.mp4", "clip.mp4"]);
+      expect([readFileSync(at("half/clip-mobile.mp4"), "utf8"), readFileSync(at("half/clip-tablet.mp4"), "utf8")]).toEqual(["old phone", "old tablet"]);
     });
 
     posixIt("never writes over the input, even through a link", async () => {
       mkdirSync(at("linked"));
-      cpSync(video, at("linked/clip-phone.mp4"));
-      symlinkSync("clip-phone.mp4", at("linked/clip.mp4"));
+      cpSync(video, at("linked/clip-mobile.mp4"));
+      symlinkSync("clip-mobile.mp4", at("linked/clip.mp4"));
       const cli = await edit([at("linked/clip.mp4"), "-o", at("none"), "-f", "4", "--force"]);
-      expect(await cli.generate({ videos: true, replace: true })).toEqual({ error: "clip-phone.mp4 is the video being edited, so it cannot be replaced." });
+      expect(await cli.generate({ videos: true, replace: true })).toEqual({ error: "clip-mobile.mp4 is the video being edited, so it cannot be replaced." });
       await cli.end();
-      expect(readFileSync(at("linked/clip-phone.mp4"))).toEqual(readFileSync(video));
+      expect(readFileSync(at("linked/clip-mobile.mp4"))).toEqual(readFileSync(video));
     });
 
     it.runIf(process.platform === "darwin")("never writes over the input, not even through a link written in another case", async () => {
       mkdirSync(at("cased"));
-      cpSync(video, at("cased/clip-phone.mp4"));
-      symlinkSync("CLIP-PHONE.mp4", at("cased/clip.mp4"));
+      cpSync(video, at("cased/clip-mobile.mp4"));
+      symlinkSync("CLIP-MOBILE.mp4", at("cased/clip.mp4"));
       const cli = await edit([at("cased/clip.mp4"), "-o", at("none"), "-f", "4", "--force"]);
-      expect(await cli.generate({ videos: true })).toEqual({ error: "clip-phone.mp4 is the video being edited, so it cannot be replaced." });
+      expect(await cli.generate({ videos: true })).toEqual({ error: "clip-mobile.mp4 is the video being edited, so it cannot be replaced." });
       await cli.end();
-      expect(readFileSync(at("cased/clip-phone.mp4"))).toEqual(readFileSync(video));
+      expect(readFileSync(at("cased/clip-mobile.mp4"))).toEqual(readFileSync(video));
     });
 
     posixIt("a broken link is something that is already there", async () => {
@@ -871,7 +901,7 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       expect(await cli.generate({ videos: true })).toEqual({ exists: ["clip-tablet.mp4"] });
       expect(await cli.generate({ videos: true, replace: true })).toMatch(/^Done/);
       await cli.end();
-      expect(readdirSync(at("dangling")).sort()).toEqual(["clip-phone.mp4", "clip-tablet.mp4", "clip.mp4"]);
+      expect(readdirSync(at("dangling")).sort()).toEqual(["clip-mobile.mp4", "clip-tablet.mp4", "clip.mp4"]);
       expect(about(at("dangling/clip-tablet.mp4"))).toContain("288x360");
     });
 
@@ -880,7 +910,7 @@ describe.skipIf(!hasFfmpeg)("scrollframe edit", { timeout: 60_000 }, () => {
       const cli = await edit([folder("pixels", at("wide-pixels.mp4")), "-o", at("none"), "-f", "4", "--force"]);
       expect(await cli.generate({ videos: true, tablet: { move: true, end: 60 } })).toMatch(/^Done/);
       await cli.end();
-      expect(about(at("pixels/clip-phone.mp4"))).toMatch(/216x360 \[SAR 1:1 DAR 3:5\]/);
+      expect(about(at("pixels/clip-mobile.mp4"))).toMatch(/216x360 \[SAR 1:1 DAR 3:5\]/);
       expect(about(at("pixels/clip-tablet.mp4"))).toMatch(/288x360 \[SAR 1:1 DAR 4:5\]/);
     });
 

@@ -404,7 +404,7 @@ function planOwnVideos(sets: PlannedSet[], main: Size, own: Partial<Record<Scree
   return [...portrait, ...sets.filter((set) => !CROPS.some((crop) => crop.name === set.name))];
 }
 
-export function planSets(widths: [number, number, number]): Omit<FrameSet, "height">[] {
+function planSets(widths: [number, number, number]): Omit<FrameSet, "height">[] {
   return BREAKPOINTS.map((bp, i) => ({ ...bp, width: widths[i]!, dir: bp.name }));
 }
 

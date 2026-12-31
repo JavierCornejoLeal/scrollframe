@@ -27,7 +27,7 @@ export interface PosterMarkupOptions {
 }
 
 /** Fills the sticky frame; matches the canvas painted on top of it. */
-export const POSTER_FILL_STYLE = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover";
+const POSTER_FILL_STYLE = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover";
 
 /** Poster data shared by every renderer (React, the custom element, generated snippets). */
 export function posterImage(manifest: SequenceManifest, baseUrl?: string): PosterImage {

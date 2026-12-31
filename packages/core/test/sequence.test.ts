@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { PROGRESS_CSS_VAR, ScrollSequence, parseManifest, type ScrollSequenceOptions } from "../src/index.js";
+import { ScrollSequence, parseManifest, type ScrollSequenceOptions } from "../src/index.js";
+import { PROGRESS_CSS_VAR } from "../src/internal.js";
 
 // These tests simulate many seconds of scrolling: about a second at most here, 15 times more on a slow Windows runner.
 vi.setConfig({ testTimeout: 30_000 });
@@ -1101,10 +1102,18 @@ describe("full width", () => {
     delete (document.documentElement as { clientWidth?: number }).clientWidth;
   });
 
-  it("is off unless asked", () => {
-    const { engine, container } = create();
+  it.each([
+    ["is on by default", {}, "1280px"],
+    ["is on when a wrapper passes undefined", { fullWidth: undefined }, "1280px"],
+    ["is off with false", { fullWidth: false }, ""],
+  ])("%s", (_name, options, width) => {
+    Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 1280 });
+    onTestFinished(() => void delete (document.documentElement as { clientWidth?: number }).clientWidth);
+    const { engine, container } = create(options);
     engine.start();
-    expect([container.style.width, container.style.marginLeft]).toEqual(["", ""]);
+    expect(container.style.width).toBe(width);
+    engine.destroy();
+    expect(container.getAttribute("style") ?? "").not.toContain("width");
   });
 });
 

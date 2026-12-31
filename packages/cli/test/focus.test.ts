@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { parseManifest } from "@scrollframe/core";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HELP, UsageError, cropLeft, generateSequence, parseCliArgs, resolveFfmpeg, runCli, type GenerateOptions, type RunDeps } from "../src/index.js";
+import { generateSequence, resolveFfmpeg } from "../src/generate.js";
+import { HELP, UsageError, cropLeft, parseCliArgs, type GenerateOptions } from "../src/options.js";
+import { runCli, type RunDeps } from "../src/run.js";
 
 function options(argv: string[]): GenerateOptions {
   const parsed = parseCliArgs(argv);

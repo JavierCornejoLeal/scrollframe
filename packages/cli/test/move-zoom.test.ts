@@ -7,7 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MAX_ZOOM, viewAt, zoomLimit, type Path } from "../editor/framing.js";
 import { cropVideos } from "../src/crop-video.js";
 import { joinEdges, measureEdges } from "../src/edges.js";
-import { HELP, UsageError, generateSequence, parseCliArgs, resolveFfmpeg, runCli, type GenerateOptions, type RunDeps } from "../src/index.js";
+import { generateSequence, resolveFfmpeg } from "../src/generate.js";
+import { HELP, UsageError, parseCliArgs, type GenerateOptions } from "../src/options.js";
+import { runCli, type RunDeps } from "../src/run.js";
 
 const ffmpeg = resolveFfmpeg();
 const hasFfmpeg = spawnSync(ffmpeg, ["-version"]).status === 0;
@@ -304,8 +306,8 @@ describe.skipIf(!hasFfmpeg)("moving and zooming out: generation", { timeout: 60_
       ],
     });
     await run("ramp.mp4", "beside", "--focus", "26%-74%,70%-30%");
-    for (const [name, set] of [["phone", "mobile"], ["tablet", "tablet"]] as const) {
-      const video = framesOf(at(`ramp-${name}.mp4`));
+    for (const set of ["mobile", "tablet"] as const) {
+      const video = framesOf(at(`ramp-${set}.mp4`));
       expect(video.length).toBe(10);
       for (const [index, image] of video.entries()) {
         expect(Math.abs((await position(image)) - (await position(at("beside", set, `frame-000${index}.webp`))))).toBeLessThan(1);
@@ -315,7 +317,7 @@ describe.skipIf(!hasFfmpeg)("moving and zooming out: generation", { timeout: 60_
     const gaps = { top: 15, bottom: 0 };
     await cropVideos({ ...work, input: at("sky.mp4"), crops: [{ screen: "mobile", shape: { width: 540, height: 900 }, focus: [26, 74], zoom: 15, gaps }] });
     await run("sky.mp4", "sky-moved", "--focus", "26%-74%", "--zoom-out", "15%");
-    const [image] = framesOf(at("sky-phone.mp4"));
+    const [image] = framesOf(at("sky-mobile.mp4"));
     expect(await sharp(image).metadata()).toMatchObject({ width: 540, height: 900 });
     for (const y of [0.01, 0.1, 0.14, 0.16, 0.3, 0.57, 0.75]) {
       const [video, still] = [await brightness(image!, 0.5, y), await brightness(at("sky-moved/mobile/frame-0000.webp"), 0.5, y)];

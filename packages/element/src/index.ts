@@ -1,15 +1,8 @@
-import {
-  STAGE_STYLE,
-  ScrollSequence as Engine,
-  captionStyles,
-  parseManifest,
-  spanPage,
-  renderPosterMarkup,
-  trackCaptions,
-  type SequenceManifest,
-} from "@scrollframe/core";
+import { ScrollSequence as Engine, parseManifest, type SequenceManifest } from "@scrollframe/core";
+import { STAGE_STYLE, captionStyles, renderPosterMarkup, spanPage, trackCaptions } from "@scrollframe/core/internal";
 
-export { PROGRESS_CSS_VAR, type SequenceManifest } from "@scrollframe/core";
+export type { SequenceManifest } from "@scrollframe/core";
+export { PROGRESS_CSS_VAR } from "@scrollframe/core/internal";
 
 export const DEFAULT_TAG_NAME = "scroll-sequence";
 

@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { fixStickyOverflow, planOverflowFixes, type ProjectInfo } from "../src/index.js";
+import type { ProjectInfo } from "../src/detect.js";
+import { fixStickyOverflow, planOverflowFixes } from "../src/stylefix.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "scrollframe-stylefix-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

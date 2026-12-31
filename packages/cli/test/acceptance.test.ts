@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseManifest } from "@scrollframe/core";
 import { afterAll, describe, expect, it } from "vitest";
-import { detectProject, parseCommandLine, planScaffold, runCli, setupHint, type GenerateOptions, type ScaffoldPlan } from "../src/index.js";
+import { detectProject } from "../src/detect.js";
+import { parseCommandLine, type GenerateOptions } from "../src/options.js";
+import { runCli } from "../src/run.js";
+import { planScaffold, setupHint, type ScaffoldPlan } from "../src/scaffold.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "scrollframe-recognise-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -600,42 +603,6 @@ describe("exported API stays compatible with 0.3.0", () => {
     const plan: ScaffoldPlan = { project: info, framework: null, generate, install: null, component: null, edits: [], notes: [] };
     expect(plan.notes).toEqual([]);
     expect(planScaffold(info, generate, { yes: true, install: true, outGiven: false, baseUrlGiven: false }).framework).toBe("next");
-  });
-});
-
-describe("RunDeps.confirm from 0.3.0 still works, without authorizing a guess", () => {
-  it.each<[string, Files, boolean, number, boolean]>([
-    ["standard, yes", next(), true, 0, true],
-    ["standard, no", next(), false, 1, false],
-    ["doubtful, yes", { ...next(), "next.config.ts": 'export default { basePath: "/docs" };' }, true, 0, false],
-    ["unknown, yes", { "index.php": "" }, true, 0, false],
-    ["unreadable, yes", { "package.json": "{" }, true, 0, false],
-    ["unreadable, no", { "package.json": "{" }, false, 1, false],
-  ])("%s", async (_name, files, answer, expected, installs) => {
-    const commands: string[] = [];
-    const questions: string[] = [];
-    let generated = false;
-    const silent = { write: () => true };
-    const code = await runCli(["hero.mp4"], { stdout: silent, stderr: silent }, {
-      cwd: project(files),
-      interactive: true,
-      confirm: async (question) => {
-        questions.push(question);
-        return answer;
-      },
-      generate: async (given) => {
-        generated = true;
-        const manifest = parseManifest({ version: 1, frameCount: 2, baseUrl: given.baseUrl, pattern: "frame-{index}.webp", padding: 4, poster: "poster.webp", sets: [{ name: "desktop", maxViewportWidth: null, width: 96, height: 54, dir: "desktop" }] });
-        return { manifestPath: `${given.out}/manifest.json`, bytesBySet: {}, manifest };
-      },
-      runCommand: async (command) => {
-        commands.push(command);
-      },
-    });
-    expect(questions).toEqual(["Continue? (Y/n) "]);
-    expect(code).toBe(expected);
-    expect(generated).toBe(answer);
-    expect(commands.length > 0).toBe(installs);
   });
 });
 

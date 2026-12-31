@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { STAGE_STYLE, parseManifest, posterImage, renderPosterMarkup, renderStageMarkup } from "../src/index.js";
+import { parseManifest, renderStageMarkup } from "../src/index.js";
+import { STAGE_STYLE, posterImage, renderPosterMarkup } from "../src/internal.js";
 
 const manifest = parseManifest({
   version: 1,

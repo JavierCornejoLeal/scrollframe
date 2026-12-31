@@ -91,7 +91,7 @@ test("the frame dragged is the crop generated, and the printed command repeats i
     "Done: the frames are in public/sequence/ and the two videos are next to clip.mp4. You can close this page or keep adjusting.",
     { timeout: 30_000 },
   );
-  expect(readdirSync(work).sort()).toEqual(["clip-phone.mp4", "clip-tablet.mp4", "clip.mp4", "public"]);
+  expect(readdirSync(work).sort()).toEqual(["clip-mobile.mp4", "clip-tablet.mp4", "clip.mp4", "public"]);
   const made = files(join(work, "public/sequence"));
   expect(JSON.parse(readFileSync(join(work, "public/sequence/manifest.json"), "utf8"))).toMatchObject({ frameCount: 6, baseUrl: "/sequence" });
 

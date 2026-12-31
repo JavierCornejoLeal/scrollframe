@@ -26,11 +26,6 @@ export interface RunDeps {
   cwd: string;
   /** A person can answer the confirmation. */
   interactive: boolean;
-  /**
-   * @deprecated Use `ask`. A yes or no cannot correct or type values, so it only confirms a standard
-   * suggestion; for anything else it confirms generating the frames.
-   */
-  confirm?(question: string): Promise<boolean>;
   /** The answer typed, or null when cancelled. */
   ask?(question: string): Promise<string | null>;
   generate: typeof generateSequence;
@@ -101,9 +96,7 @@ export async function runCli(argv: string[], io: CliIO, overrides: Partial<RunDe
   if (options.lossless) {
     io.stderr.write("Warning: --lossless frames are several times heavier and will hurt LCP.\n");
   }
-  const { confirm } = deps;
-  const askFfmpeg = confirm && !overrides.ask ? async (question: string) => ((await confirm(question)) ? "y" : null) : ask;
-  const ffmpegReady = () => ensureFfmpeg(options, typed, io, deps, askFfmpeg, stop.signal);
+  const ffmpegReady = () => ensureFfmpeg(options, typed, io, deps, ask, stop.signal);
   if (editing) return runEditor(options, flags, io, deps, typed, () => ffmpegReady().finally(prompter.close));
 
   // Without a person to ask and without --yes: exactly what the CLI always did, plus a hint.
@@ -179,18 +172,8 @@ export async function runCli(argv: string[], io: CliIO, overrides: Partial<RunDe
       // An unreadable project must not block the frames.
       const plan = framesOnlyPlan(options, unreadable);
       write(formatPlan(plan));
-      let answer: string | null;
-      if (flags.yes) answer = "";
-      else if (deps.confirm && !overrides.ask) answer = (await deps.confirm("Continue? (Y/n) ")) ? "y" : null;
-      else answer = await ask("Generate only the frames? (Y/n) ");
-      answer = answer?.trim().toLowerCase() ?? null;
+      const answer = flags.yes ? "" : (await ask("Generate only the frames? (Y/n) "))?.trim().toLowerCase();
       if (answer === "" || answer === "y" || answer === "yes") chosen = plan;
-    } else if (!flags.yes && deps.confirm && !overrides.ask) {
-      const suggested = planScaffold(project, options, flags);
-      const standard = suggested.framework !== null && !suggested.doubts?.length;
-      const plan = standard ? suggested : withoutSetup(suggested);
-      write(formatPlan(plan));
-      if (await deps.confirm("Continue? (Y/n) ")) chosen = plan;
     } else if (!flags.yes) {
       const decision = await decide(project, options, flags, ask, write);
       if (decision) {

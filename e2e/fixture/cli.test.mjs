@@ -45,6 +45,10 @@ test("--help prints the usage and exits 0", () => {
   assert.match(stdout, /Usage: scrollframe <video> \[options\]/);
 });
 
+test("the package is only a command: it cannot be imported", async () => {
+  await assert.rejects(import("@scrollframe/cli"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+});
+
 test("a missing video is a usage error (exit 2)", () => {
   const { code, stderr } = cli([join(scratch, "nope.mp4"), "--out", join(scratch, "nope")]);
   assert.equal(code, 2);

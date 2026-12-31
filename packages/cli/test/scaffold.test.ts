@@ -4,7 +4,10 @@ import { parseManifest } from "@scrollframe/core";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { componentName, installCommand, runCli, type GenerateOptions, type GenerateResult, type RunDeps } from "../src/index.js";
+import type { GenerateResult } from "../src/generate.js";
+import type { GenerateOptions } from "../src/options.js";
+import { runCli, type RunDeps } from "../src/run.js";
+import { componentName, installCommand } from "../src/scaffold.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "scrollframe-scaffold-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));

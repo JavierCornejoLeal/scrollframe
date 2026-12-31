@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseManifest, renderPosterMarkup, renderStageMarkup } from "@scrollframe/core";
+import { parseManifest, renderStageMarkup } from "@scrollframe/core";
+import { renderPosterMarkup } from "@scrollframe/core/internal";
 
 // Hoisted with vi.mock, which runs before the static import of @scrollframe/core above.
 const { engines, FakeEngine } = vi.hoisted(() => {

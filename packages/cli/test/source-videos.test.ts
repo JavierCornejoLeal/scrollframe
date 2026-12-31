@@ -2,10 +2,13 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseManifest, selectFrameSet } from "@scrollframe/core";
+import { parseManifest } from "@scrollframe/core";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { HELP, UsageError, generateSequence, parseCliArgs, planOutputSets, resolveFfmpeg, runCli, type GenerateOptions } from "../src/index.js";
+import { selectFrameSet } from "../../core/src/manifest.js";
+import { generateSequence, resolveFfmpeg } from "../src/generate.js";
+import { HELP, UsageError, parseCliArgs, planOutputSets, type GenerateOptions } from "../src/options.js";
+import { runCli } from "../src/run.js";
 
 function options(argv: string[]): GenerateOptions {
   const parsed = parseCliArgs(argv);

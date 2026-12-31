@@ -3,7 +3,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { HELP, availableFrames, ffmpegNotFoundMessage, parseFrameRate, resolveFfmpeg, runCli } from "../src/index.js";
+import { ffmpegNotFoundMessage, resolveFfmpeg } from "../src/generate.js";
+import { HELP, availableFrames, parseFrameRate } from "../src/options.js";
+import { runCli } from "../src/run.js";
 
 function io() {
   const out = { stdout: "", stderr: "" };
