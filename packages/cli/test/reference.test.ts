@@ -21,7 +21,7 @@ describe("docs/reference.md", () => {
   });
 
   it("has every option of the command", () => {
-    const flags = [...new Set(HELP.match(/--[a-z][a-z-]+/g))];
+    const flags = [...new Set(HELP.match(/--[a-z\d][a-z-]+/g))];
     expect(flags.length).toBeGreaterThan(15);
     expect(flags.filter((flag) => !reference.includes(`\`${flag}\``))).toEqual([]);
   });

@@ -37,7 +37,8 @@ npx @scrollframe/cli edit <video> [options]
 | `--focus` | `0%` to `100%`, `left`, `center` or `right`; a range such as `26%-74%`; or two of them, `phone,tablet` | `50%` | ✓ |
 | `--zoom-out` | `0%` to `30%`, or two, `phone,tablet`. Lowered if it would not look right | `0%` | ✓ |
 | `--mobile`, `--tablet` | Another video for that screen, used whole | A crop of `<video>` | |
-| `-w`, `--widths` | Three widths from smallest to largest, 16 to 7680, such as `720,1280,1920`. Not cropped. Not with the three options above | Sizes up to 2560 px wide, cropped for portrait screens | |
+| `--4k` | No value. Adds full frames of up to 3840 px wide for the screens with pixels for them, if the video is clearly wider than 2560 | Off: up to 2560 | ✓ |
+| `-w`, `--widths` | Three widths from smallest to largest, 16 to 7680, such as `720,1280,1920`. Not cropped. Not with the options above | Sizes up to 2560 px wide, cropped for portrait screens | |
 
 ### Setting up the project
 

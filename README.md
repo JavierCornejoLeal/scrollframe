@@ -209,12 +209,42 @@ By default the CLI follows the video:
 
 - **Frames:** 15 per second (at least 120, never more than the video has), over 40vh of scroll per second (at least 300vh). Two minutes are 1800 frames: the page downloads a coarse pass and then only what is near the scroll, and keeps about two dozen of them decoded.
 - **Sizes:** full frames at 1920 and 2560 px, and for portrait screens a 3:5 crop (phones) and a 4:5 crop (tablets) of the centre, the part `object-fit: cover` would show anyway, or of the point given with `--focus`. The page picks by the shape and pixel density of the screen.
+- **Quality:** when it ends, it says how close each size is to the video. [What the figure means](#how-close-to-the-video).
 - **Light sets:** each size also gets a lighter copy at 0.6 of its width and height (same crop and quality; none under 320 px wide), in `mobile-light/`, `tablet-light/` and so on, listed under `lightSets` in `manifest.json` with the `base` set it replaces. The player uses one instead of its base only when the browser reports a slow connection through the Network Information API (Chrome and Android); on fast connections and in Safari or Firefox nothing changes. They add to the deploy, not to what a visitor on a fast connection downloads. `--no-light-sets` leaves them out; `--widths` never makes them.
 - With `--widths` you get three uncropped sizes picked by viewport width instead: mobile ≤ 767px, tablet ≤ 1279px, desktop above.
 
 Frames are never upscaled beyond the source video. Expect about 4.5 MB per second of video in the deploy (two minutes of 4K: about 530 MB); a visitor downloads a fraction of it.
 
 Generating again into the same folder needs `--force`, or **Replace** in `edit`. It replaces the whole previous sequence, also the sizes the new one no longer has, and only that: a folder with anything other than frames in it, or a `manifest.json` that is not a sequence's, such as a web app's, is yours. If the new frames need the name of something of yours, the CLI stops before writing anything and says what is in the way.
+
+### How close to the video
+
+When it ends, the command says how much each size looks like the video, from 0 to 100:
+
+```
+  desktop       1920x1080  22.6 MB  quality 96/100
+  large         2560x1440  31.0 MB  quality 96/100
+  desktop-light 1152x648  11.3 MB  quality 73/100
+```
+
+100 is identical. It is measured with [VMAF](https://github.com/Netflix/vmaf) on five still frames, which is stricter than how they look while they move. The lighter sets are compared with the size they replace. If your ffmpeg cannot measure it, the figure is left out; the one Scrollframe brings can on most computers.
+
+These are the figures of three 4K videos: a house, a beer and a burger.
+
+| What makes it different from the video | Quality |
+| --- | --- |
+| Compressing it, at its own size | 92 to 96 |
+| A 3024 px wide screen (MacBook) with the 2560 px size | 81 and 87 |
+| The same screen with `--4k` | 97 and 96 |
+| The lighter sets, only on a slow connection | 71 to 86 |
+
+A higher `--quality` adds little: 92 instead of 84 is about 2 points for twice the weight. What a large screen needs is more pixels:
+
+```bash
+npx @scrollframe/cli hero.mp4 --4k
+```
+
+`--4k` adds frames of up to 3840 px wide. Only the screens with pixels for them download them, such as a MacBook or a 4K monitor, and for those each frame weighs almost twice as much. The video has to be clearly wider than 2560 px: nothing is ever enlarged.
 
 ### One video or one per screen
 
@@ -263,7 +293,7 @@ npx @scrollframe/cli edit hero.mp4
 - **Move while scrolling** gives the frame a Start and an End, and **Zoom out** goes as far as looks right for that place. Both are off until you use them.
 - **Generate** writes the frames into your project, the same ones `--focus` and `--zoom-out` give, and the terminal prints that command. It can also save the cropped videos, `hero-mobile.mp4` and `hero-tablet.mp4`, next to yours.
 - It asks before replacing a previous sequence or video, never replaces other files, does not set up the project, and nothing leaves your computer. Close the page or press Ctrl+C to finish.
-- It takes `--focus` and `--zoom-out` (to start there), `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`. A cropped video that is already there is only replaced after asking, also with `--force`.
+- It takes `--focus` and `--zoom-out` (to start there), `--4k`, `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`. A cropped video that is already there is only replaced after asking, also with `--force`.
 
 If you also have the scene filmed or edited for other screens, give each its own video. Both flags are optional:
 

@@ -59,6 +59,7 @@ function commandFor(options: GenerateOptions, flags: ScaffoldFlags, setUp: SetUp
     args.push("--focus", perScreen(options.focus, (focus) => (typeof focus === "number" ? String(focus) : focus.join("-"))));
   }
   if (options.zoomOut) args.push("--zoom-out", perScreen(options.zoomOut, String));
+  if (options.fourK) args.push("--4k");
   const widths = options.widths.join(",");
   const { auto } = options;
   if (auto) {

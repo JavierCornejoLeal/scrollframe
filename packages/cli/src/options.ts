@@ -32,6 +32,8 @@ Options:
   -f, --frames <n>        Frames, 2-20000, capped at the video's own (default: 15/s, at least 120)
   -q, --quality <0-100>   WebP quality (default: 82-84, or 80 with --widths)
   -w, --widths <m,t,d>    Three uncropped widths (default: up to 2560, portrait crops for phones)
+      --4k                Add full frames of up to 3840 px wide, for 4K screens and the like. Only if
+                          the video is clearly wider than 2560. Not with --widths
       --lossless          Lossless WebP (much heavier, hurts LCP; not recommended)
       --ffmpeg <path>     ffmpeg binary (default: FFMPEG_PATH, bundled ffmpeg-static, then PATH)
       --force             Replace the sequence in the output folder. Files that are not
@@ -70,6 +72,8 @@ export interface GenerateOptions {
   quality: number;
   widths: [number, number, number];
   lossless: boolean;
+  /** Adds a full set of up to 3840 px wide, if the video is clearly wider than 2560 (not with --widths). */
+  fourK?: boolean;
   ffmpeg?: string;
   force: boolean;
   /** Adds a light set per adaptive set (not with --widths). Absent means true. */
@@ -106,6 +110,9 @@ export const FOCUS_WITH_WIDTHS =
 
 export const ZOOM_WITH_WIDTHS =
   "--zoom-out cannot be used with --widths: those sizes are not cropped, so there is nothing to zoom out. Leave out --widths to get crops for phones and tablets.";
+
+export const FOUR_K_WITH_WIDTHS =
+  "--4k cannot be used with --widths, which can already make a size of up to 7680. For example: --widths 1280,1920,3840. Leave out --widths to add 4K to the usual sizes.";
 
 const BREAKPOINTS = [
   { name: "mobile", maxViewportWidth: 767 },
@@ -188,6 +195,7 @@ const OPTIONS = {
   quality: { type: "string", short: "q" },
   widths: { type: "string", short: "w" },
   lossless: { type: "boolean", default: false },
+  "4k": { type: "boolean" },
   ffmpeg: { type: "string" },
   force: { type: "boolean", default: false },
   yes: { type: "boolean", short: "y", default: false },
@@ -226,6 +234,7 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
   if (focus && values.widths !== undefined) throw new UsageError(FOCUS_WITH_WIDTHS);
   const zoomOut = values["zoom-out"] === undefined ? undefined : parseZoomOut(values["zoom-out"]);
   if (zoomOut && values.widths !== undefined) throw new UsageError(ZOOM_WITH_WIDTHS);
+  if (values["4k"] && values.widths !== undefined) throw new UsageError(FOUR_K_WITH_WIDTHS);
 
   const widths = (values.widths ?? DEFAULT_WIDTHS).split(",").map((w) => toInt(w.trim(), "--widths", 16, 7680));
   if (widths.length !== 3) throw new UsageError("--widths needs exactly three values: mobile,tablet,desktop.");
@@ -254,6 +263,7 @@ export function parseCommandLine(argv: string[]): { generate: GenerateOptions; s
       quality: toInt(values.quality ?? String(DEFAULT_QUALITY), "--quality", 0, 100),
       widths: widths as [number, number, number],
       lossless: values.lossless,
+      fourK: values["4k"],
       ffmpeg: values.ffmpeg,
       force: values.force,
       lightSets: !values["no-light-sets"],
@@ -331,10 +341,13 @@ const FULL_QUALITY = 84;
 const PHONE_FULL_WIDTH = 1080;
 /** A crop is worth it only if the video is clearly wider than the screen shape it is for. */
 const CROP_TOLERANCE = 1.05;
-/** Full frames for most screens, and for large or dense ones. */
+/** Full frames for most screens, for large or dense ones and, with --4k, for the largest. */
 const DESKTOP_WIDTH = 1920;
-const LARGE_WIDTH = 2560;
-/** The large set must add at least this much over the desktop one to be worth its bytes. */
+export const LARGE_WIDTH = 2560;
+const FOUR_K_WIDTH = 3840;
+/** The name of the set of --4k, and of its folder. */
+export const FOUR_K = "4k";
+/** The large set, or that of --4k, must add at least this much over the one before to be worth its bytes. */
 const LARGE_GAIN = 1.1;
 
 const CROPS = [
@@ -345,9 +358,9 @@ const CROPS = [
 
 /**
  * The sets for a video of `width` x `height`: portrait crops only where the video is wider than
- * the screen (object-fit would hide those sides anyway), and full frames up to 2560. Never upscaled.
+ * the screen (object-fit would hide those sides anyway), and full frames up to 2560, or 3840 with `fourK`. Never upscaled.
  */
-export function planAdaptiveSets(width: number, height: number): PlannedSet[] {
+export function planAdaptiveSets(width: number, height: number, fourK = false): PlannedSet[] {
   const sets: PlannedSet[] = [];
   const full = (name: string, maxViewportWidth: number | null, target: number, quality: number) => {
     const w = Math.min(target, width);
@@ -369,7 +382,9 @@ export function planAdaptiveSets(width: number, height: number): PlannedSet[] {
   if (sets.length === 0 && width > PHONE_FULL_WIDTH) full("mobile", PHONE_MAX_WIDTH, PHONE_FULL_WIDTH, PHONE_QUALITY);
   const hasLarge = Math.min(LARGE_WIDTH, width) > DESKTOP_WIDTH * LARGE_GAIN;
   full("desktop", hasLarge ? DESKTOP_WIDTH : null, DESKTOP_WIDTH, FULL_QUALITY);
-  if (hasLarge) full("large", null, LARGE_WIDTH, FULL_QUALITY);
+  const hasFourK = fourK && Math.min(FOUR_K_WIDTH, width) > LARGE_WIDTH * LARGE_GAIN;
+  if (hasLarge) full("large", hasFourK ? LARGE_WIDTH : null, LARGE_WIDTH, FULL_QUALITY);
+  if (hasFourK) full(FOUR_K, null, FOUR_K_WIDTH, FULL_QUALITY);
   return sets;
 }
 
@@ -449,14 +464,14 @@ export function planLightSets(sets: PlannedSet[]): PlannedLightSet[] {
  * --widths) their light sets unless --no-light-sets. `own` has the size of each screen's own video.
  */
 export function planOutputSets(
-  options: Pick<GenerateOptions, "widths" | "quality" | "auto" | "lightSets">,
+  options: Pick<GenerateOptions, "widths" | "quality" | "auto" | "lightSets" | "fourK">,
   width: number,
   height: number,
   own: Partial<Record<Screen, Size>> = {},
 ): { sets: PlannedSet[]; lightSets: PlannedLightSet[] } {
   const adaptive = options.auto?.sets === true;
   const planned = adaptive
-    ? planOwnVideos(planAdaptiveSets(width, height), { width, height }, own)
+    ? planOwnVideos(planAdaptiveSets(width, height, options.fourK), { width, height }, own)
     : planSets(options.widths).map((set): PlannedSet => {
         const w = Math.min(set.width, width);
         return { ...set, width: w, height: Math.round((w * height) / width), quality: options.quality };

@@ -55,7 +55,7 @@ npx @scrollframe/cli edit hero.mp4
 - **Move while scrolling** gives the frame a Start and an End, and **Zoom out** goes as far as looks right for that place. Both are off until you use them.
 - **Generate** writes the frames into your project, the same ones `--focus` and `--zoom-out` give, and the terminal prints that command. It can also save the cropped videos, `hero-mobile.mp4` and `hero-tablet.mp4`, next to yours.
 - It asks before replacing a previous sequence or video, never replaces other files, does not set up the project, and nothing leaves your computer. Close the page or press Ctrl+C to finish.
-- It takes `--focus` and `--zoom-out` (to start there), `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`. A cropped video that is already there is only replaced after asking, also with `--force`.
+- It takes `--focus` and `--zoom-out` (to start there), `--4k`, `-o`, `--base-url`, `--frames`, `--quality`, `--lossless`, `--no-light-sets`, `--ffmpeg` and `--force`. A cropped video that is already there is only replaced after asking, also with `--force`.
 
 If you also have the scene filmed or edited for other screens, give each its own video. Both flags are optional:
 
@@ -67,6 +67,10 @@ npx @scrollframe/cli hero.mp4 --mobile hero-mobile.mp4 --tablet hero-tablet.mp4
 - Portrait videos suit best: 9:16 for phones, 3:4 for tablets. The CLI warns when one is too wide for its screen.
 - Every screen gets the same number of frames, spread over the whole of its video, so keep the same scenes and a similar length: the CLI says so when lengths differ by more than 10%. If one video has fewer frames than planned, all of them use that number and the CLI says which video set it. Only a `--frames` higher than a video has is an error.
 - They cannot be combined with `--widths`, which makes three uncropped sizes of one video.
+
+## How close to the video
+
+When it ends, the command says how much each size looks like the video: `quality 96/100`, where 100 is identical. Most sizes of a good video are over 90. On a large screen, such as a MacBook or a 4K monitor, what helps is more pixels: `--4k` adds frames of up to 3840 px wide, if the video has them. [More about it](https://github.com/JavierCornejoLeal/scrollframe#how-close-to-the-video).
 
 ## Generating again
 

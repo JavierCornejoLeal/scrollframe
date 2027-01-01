@@ -11,6 +11,9 @@ import { PREVIEW_IMAGES, edgesScale, edgesSize, joinEdges, measureEdges } from "
 import { fillGaps } from "./fill.js";
 import {
   FOCUS_WITH_WIDTHS,
+  FOUR_K,
+  FOUR_K_WITH_WIDTHS,
+  LARGE_WIDTH,
   SCREENS,
   SCREENS_WITH_WIDTHS,
   UsageError,
@@ -32,6 +35,7 @@ import {
   type Size,
 } from "./options.js";
 import { printable } from "./printable.js";
+import { startComparison, type Comparison } from "./quality.js";
 
 export interface GenerateResult {
   manifest: GeneratedManifest;
@@ -124,8 +128,10 @@ export class FfmpegNotFound extends UsageError {
 
 const OWNED_ENTRIES = ["manifest.json", "mobile", "tablet", "desktop"];
 const LARGE = "large"; // came after the others
+/** Of --4k, the last to come. Folders with these names may be older than it, so a sequence's are only those in its manifest. */
+const FOUR_K_NAMES = [FOUR_K, `${FOUR_K}-light`];
 /** Every name that a sequence can have in its folder. */
-const NAMES = [...OWNED_ENTRIES, LARGE, ...[...OWNED_ENTRIES.slice(1), LARGE].map((name) => `${name}-light`)];
+const NAMES = [...OWNED_ENTRIES, LARGE, ...[...OWNED_ENTRIES.slice(1), LARGE].map((name) => `${name}-light`), ...FOUR_K_NAMES];
 /** What a system leaves in any folder. */
 const isLitter = (file: string) => file.startsWith("._") || [".ds_store", "thumbs.db", "desktop.ini"].includes(file.toLowerCase());
 
@@ -138,7 +144,7 @@ interface Entry {
 }
 
 /** The manifest of an output, or null when it is not one of a sequence: a web app has a manifest.json too. */
-async function readSequence(out: string): Promise<unknown> {
+async function readSequence(out: string): Promise<{ sets: { dir: string }[]; lightSets?: unknown } | null> {
   try {
     // Some editors save a byte order mark, which JSON.parse refuses.
     const manifest = JSON.parse((await readFile(join(out, "manifest.json"), "utf8")).replace(/^\uFEFF/, ""));
@@ -178,6 +184,11 @@ async function entriesOf(out: string): Promise<Entry[]> {
   if (!entries.some(({ name, whose }) => name === "manifest.json" && whose === "sequence")) {
     for (const entry of entries) if (entry.whose === "sequence" && !OWNED_ENTRIES.includes(entry.name)) entry.whose = "user";
   }
+  if (entries.some(({ name }) => FOUR_K_NAMES.includes(name))) {
+    const sequence = await readSequence(out);
+    const listed = [sequence?.sets, sequence?.lightSets].flatMap((sets) => (Array.isArray(sets) ? sets.map((set) => set?.dir) : []));
+    for (const entry of entries) if (entry.whose === "sequence" && FOUR_K_NAMES.includes(entry.name) && !listed.includes(entry.name)) entry.whose = "user";
+  }
   return entries;
 }
 
@@ -187,7 +198,7 @@ export async function findSequence(out: string): Promise<string[]> {
 }
 
 /** What the output is checked for: the frames of the main video, and the screens' own videos, once their sizes are known. */
-type OutputOptions = Pick<GenerateOptions, "input" | "out" | "force" | "widths" | "quality" | "auto" | "lightSets" | Screen>;
+type OutputOptions = Pick<GenerateOptions, "input" | "out" | "force" | "widths" | "quality" | "auto" | "lightSets" | "fourK" | Screen>;
 type OwnSizes = Partial<Record<Screen, Size>>;
 
 /** The names the new sequence takes. Until the sizes are known, only those it takes whatever they are. */
@@ -342,6 +353,8 @@ interface Encoding extends Size {
   name: string;
   dir: string;
   quality: number;
+  /** The set that a lighter one replaces. */
+  base?: string;
   /** The part of the frame it shows, or null for all of it. */
   crop: (Framing & { screen: Screen }) | null;
   /** The video it is made from, and its real path. */
@@ -357,7 +370,7 @@ interface RawFrame {
 
 /**
  * What adaptive sets are cut from: a 16:9 frame this wide keeps the 2160 px of height that the
- * 1296 px 3:5 phone crop needs, and covers the 2560 px set.
+ * 1296 px 3:5 phone crop needs, and covers the widest set.
  */
 const ADAPTIVE_SOURCE_WIDTH = 3840;
 
@@ -712,6 +725,7 @@ export async function generateSequence(
   }
   if (options.focus && !adaptive) throw new UsageError(FOCUS_WITH_WIDTHS);
   if (options.zoomOut && !adaptive) throw new UsageError(ZOOM_WITH_WIDTHS);
+  if (options.fourK && !adaptive) throw new UsageError(FOUR_K_WITH_WIDTHS);
   await checkOutside(options);
   const { ffmpeg, duration, rate } = await probeVideo(options.input, options.ffmpeg);
 
@@ -757,7 +771,14 @@ export async function generateSequence(
   // Everything is written here first, so a failure never leaves a half-replaced sequence.
   const staging = await mkdtemp(join(options.out, ".scrollframe-new-"));
   let extracting: ChildProcess | null = null;
-  const interruption = watchInterrupts(() => extracting);
+  let comparison: Comparison | null = null;
+  let comparing: ChildProcess | null = null;
+  const interruption = watchInterrupts(() => comparing ?? extracting);
+  const startedComparing = (child: ChildProcess) => {
+    comparing = child;
+    child.on("exit", () => (comparing = null));
+    if (interruption.signal) child.kill();
+  };
 
   try {
     const base = buildManifest(options, frames, []);
@@ -785,8 +806,9 @@ export async function generateSequence(
           }
         }
         const target = join(staging, set.dir, file);
-        const info = await image
-          .resize({ width: set.width, height: set.height, fit: "fill" })
+        const resized = image.resize({ width: set.width, height: set.height, fit: "fill" });
+        await comparison?.keep(set, index, () => resized.clone().raw().toBuffer());
+        const info = await resized
           .webp(
             options.lossless
               ? { lossless: true, effort: 6 }
@@ -850,7 +872,10 @@ export async function generateSequence(
     const count = await extract(options.input, filter, frames, mainEncodings, async (frame) => {
       size = frame;
       const planned = planOutputSets(options, frame.width, frame.height, own);
-      const encodingOf = (set: { name: string; dir: string; quality: number } & Size, cut: PlannedSet): Encoding => {
+      if (options.fourK && !planned.sets.some(({ name }) => name === FOUR_K)) {
+        log(`Without --4k: this video is ${frame.width} px wide, and that size is for those clearly wider than ${LARGE_WIDTH} px.`);
+      }
+      const encodingOf = (set: { name: string; dir: string; quality: number; base?: string } & Size, cut: PlannedSet): Encoding => {
         const video = sources.find((source) => source.screens.some((screen) => screen === cut.whole));
         const { file, path } = video ?? { file: options.input, path: mainPath };
         const screen = SCREENS.find((name) => name === cut.name);
@@ -867,6 +892,7 @@ export async function generateSequence(
       sets = planned.sets.map(({ quality: _quality, whole: _whole, ...set }): FrameSet => set);
       lightSets = planned.lightSets.map(({ quality: _quality, ...set }): LightFrameSet => set);
       for (const set of encodings) await mkdir(join(staging, set.dir), { recursive: true });
+      comparison = await startComparison(ffmpeg, options.out, encodings, frames, options.lossless, startedComparing);
     });
     if (count < 2) throw new UsageError("The video produced fewer than 2 frames.");
 
@@ -879,13 +905,36 @@ export async function generateSequence(
       }
     }
 
+    const manifest: GeneratedManifest = {
+      ...buildManifest(options, count, sets, lightSets, await previousBlockOverscroll(options.out)),
+      padding: base.padding, // the one the files were named with
+      // Every CLI run: the duration is known whatever decided the frames and sizes. API callers without `auto` keep 0.4.0's manifest.
+      ...(options.auto ? { scrollLength: scrollLengthFor(duration) } : {}),
+    };
+    await writeFile(join(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    // Again: making the frames takes minutes, and something of the user's may be there now.
+    const { previous } = await checkOutput(options, size, own);
+    if (interruption.signal) throw interrupted(interruption.signal);
+    await swapIntoPlace(options.out, staging, previous);
+    const result = { manifest, manifestPath: join(options.out, "manifest.json"), bytesBySet };
+
+    // The sequence is complete and in its place: a signal from here on only skips the rest.
+    const frameFile = (set: { dir: string }, index: number) => join(options.out, set.dir, base.pattern.replace("{index}", String(index).padStart(base.padding, "0")));
+    // Assigned in a callback, which the compiler does not see.
+    const quality = (await (comparison as Comparison | null)?.measure(frameFile, count, () => interruption.signal !== null)) ?? null;
+    if (interruption.signal) return result;
     const several = sources.some((source) => source.path !== mainPath);
     const column = Math.max(8, ...encodings.map((set) => set.name.length));
     for (const set of encodings) {
       const size = ((bytesBySet[set.name] ?? 0) / 1024 / 1024).toFixed(1);
-      log(`  ${set.name.padEnd(column)} ${set.width}x${set.height}  ${size} MB${several ? `  from ${set.file}` : ""}`);
+      const figure = quality ? `  quality ${quality.get(set.name)}/100` : "";
+      log(`  ${set.name.padEnd(column)} ${set.width}x${set.height}  ${size} MB${figure}${several ? `  from ${set.file}` : ""}`);
     }
     if (lightSets.length > 0) log("  (*-light: used instead of their set only on a slow connection)");
+    if (quality) {
+      const light = lightSets.length > 0 ? ". *-light: to the set they replace" : "";
+      log(`  (quality: how close each size is to the video at that same size, measured with VMAF; 100 is identical${light})`);
+    }
     const crops = encodings.flatMap(({ name, crop }) => (crop?.screen === name ? [crop] : []));
     if (options.focus) {
       const centres = crops
@@ -898,22 +947,11 @@ export async function generateSequence(
       if (zoomed) log(`  (zoomed out by --zoom-out: ${zoomed})`);
       else if (crops.length === 0) log("  (--zoom-out had nothing to zoom out: no set is a crop)");
     }
-    const manifest: GeneratedManifest = {
-      ...buildManifest(options, count, sets, lightSets, await previousBlockOverscroll(options.out)),
-      padding: base.padding, // the one the files were named with
-      // Every CLI run: the duration is known whatever decided the frames and sizes. API callers without `auto` keep 0.4.0's manifest.
-      ...(options.auto ? { scrollLength: scrollLengthFor(duration) } : {}),
-    };
-    await writeFile(join(staging, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-    // Again: making the frames takes minutes, and something of the user's may be there now.
-    const { previous } = await checkOutput(options, size, own);
-    interruption.stop(); // the swap restores on its own, and needs staging until it ends
-    if (interruption.signal) throw interrupted(interruption.signal);
-    await swapIntoPlace(options.out, staging, previous);
-    return { manifest, manifestPath: join(options.out, "manifest.json"), bytesBySet };
+    return result;
   } finally {
     interruption.stop();
     try {
+      await (comparison as Comparison | null)?.end();
       await rm(staging, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
       if (firstMade) await removeEmpty(options.out, firstMade);
     } finally {
