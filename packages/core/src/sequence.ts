@@ -39,6 +39,8 @@ const EAGER_FRAMES = 300;
 const COARSE_FRAMES = 60;
 const NEAR_AHEAD = 180;
 const NEAR_BEHIND = 60;
+/** Failed downloads in a row, without connection, after which only the frame to show is asked for. */
+const OFFLINE_FAILURES = 6;
 /** A long sequence always keeps downloaded frames within this distance of the position, and the coarse pass. */
 const KEEP_DOWNLOADED = 600;
 /**
@@ -210,7 +212,8 @@ export class ScrollSequence {
   private offThread = false;
   private queue: number[] = [];
   private coarse = new Set<number>();
-  private requested = new Set<number>();
+  /** The downloads in progress. */
+  private requested = new Map<number, AbortController>();
   private failed = new Set<number>();
   private decoded = new Map<number, Frame>();
   private decoding = new Set<number>();
@@ -258,6 +261,14 @@ export class ScrollSequence {
   /** A short sequence is out of the preload margin: no download starts. */
   private paused = false;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Failed downloads since the last one that worked or the last retry. */
+  private failures = 0;
+  /** Just back online, and nothing downloaded since. */
+  private reconnected = false;
+  /** The tab was hidden or shown and no render has read where the scroll is since: no download starts. */
+  private returning = false;
+  /** Back to the tab or online: the next download is the frame where the scroll is then, when missing. */
+  private scrollFirst = false;
 
   constructor(options: ScrollSequenceOptions) {
     // `??`, so that a wrapper passing undefined gets the default.
@@ -319,6 +330,7 @@ export class ScrollSequence {
     window.addEventListener("scroll", this.schedule, { passive: true });
     window.addEventListener("resize", this.handleResize, { passive: true });
     window.addEventListener("online", this.handleOnline);
+    this.options.container.ownerDocument.addEventListener("visibilitychange", this.handleVisibility);
     this.schedule();
     return this;
   }
@@ -331,6 +343,7 @@ export class ScrollSequence {
     window.removeEventListener("scroll", this.schedule);
     window.removeEventListener("resize", this.handleResize);
     window.removeEventListener("online", this.handleOnline);
+    this.options.container.ownerDocument.removeEventListener("visibilitychange", this.handleVisibility);
     this.cancelRetry();
     cancelAnimationFrame(this.rafId);
     this.releaseFrames();
@@ -385,6 +398,7 @@ export class ScrollSequence {
     this.knownBytes = 0;
     this.knownCount = 0;
     this.queue = [];
+    for (const download of this.requested.values()) download.abort();
     this.requested.clear();
     this.failed.clear();
     this.decoded.forEach(release);
@@ -423,10 +437,16 @@ export class ScrollSequence {
     this.schedule();
   };
 
+  private readonly handleVisibility = (): void => {
+    this.returning = true;
+    this.schedule();
+  };
+
   private readonly handleOnline = (): void => {
     // Before the section was near, nothing failed and no retry is pending: replanning does nothing.
     this.cancelRetry();
     this.retries = 0;
+    this.reconnected = true;
     this.retryFailed();
   };
 
@@ -448,7 +468,9 @@ export class ScrollSequence {
 
   /** Only what is still missing, in the order it was first wanted. */
   private retryFailed(): void {
+    this.scrollFirst = this.near;
     this.failed.clear();
+    this.failures = 0;
     this.replan();
   }
 
@@ -487,6 +509,11 @@ export class ScrollSequence {
       ? 0
       : this.scrollVelocity + (this.scrollMoved / elapsed - this.scrollVelocity) * VELOCITY_WEIGHT;
     this.scrollTarget = scrollTarget;
+    // The scroll may have gone anywhere while the tab was hidden, with no render to follow it.
+    if (this.returning) {
+      this.returning = false;
+      this.scrollFirst = this.near;
+    }
     if (this.startedAt !== null && !this.scrolled && target !== this.startedAt) {
       this.scrolled = true;
       this.stopRefinement();
@@ -583,6 +610,15 @@ export class ScrollSequence {
       }
       return index;
     };
+    // Once, on return to the tab or online: where the scroll is, before the rest of the order.
+    const scrollFirst = this.scrollFirst;
+    this.scrollFirst = false;
+    if (scrollFirst && missing(this.scrollTarget)) return this.scrollTarget;
+    // Without connection every frame would fail: after a few in a row, only the one to show, until the next
+    // retry. With a service worker it may load, and then the rest go on.
+    if (this.failures >= OFFLINE_FAILURES && navigator.onLine === false) {
+      return missing(this.target) ? this.target : undefined;
+    }
     // What the scroll already fetched is skipped.
     while (this.queue.length > 0 && !missing(this.queue[0]!)) this.queue.shift();
     // Even coverage comes first (every 4th frame of a short sequence, the coarse pass of a long one), so
@@ -618,17 +654,23 @@ export class ScrollSequence {
     return this.queue.length > 0 || frameCount <= EAGER_FRAMES ? this.queue.shift() : near(NEAR_AHEAD, NEAR_BEHIND);
   }
 
+  /**
+   * In a hidden tab no download starts; those in flight finish. On return, the next render starts them
+   * from where the scroll is then.
+   */
   private download(): void {
+    if (this.returning || this.options.container.ownerDocument.visibilityState === "hidden") return;
     while (this.requested.size < this.options.concurrency) {
       const index = this.nextDownload();
       if (index === undefined) return;
-      this.requested.add(index);
       const generation = this.generation;
       const startedAt = performance.now();
       const finish = (frame: HTMLImageElement | Blob | null): void => {
         if (generation !== this.generation) return;
         this.requested.delete(index);
         if (frame) {
+          this.failures = 0;
+          this.reconnected = false;
           // Milliseconds a download takes, averaged from 0: a link counts as slow only once measured.
           this.fetchCost += (performance.now() - startedAt - this.fetchCost) * COST_WEIGHT;
           this.frames[index] = frame;
@@ -645,21 +687,29 @@ export class ScrollSequence {
             this.scheduleRetry();
           }
         } else {
+          this.failures++;
           this.failed.add(index); // a neighbour is painted meanwhile; retried below
           if (this.approaching && index === this.target) this.schedule();
         }
         this.pump();
-        if (this.requested.size > 0) return;
+        // The first downloads once back online may still fail: they do not wait for the others to be retried.
+        if (this.requested.size > 0 && !this.reconnected) return;
         if (this.failed.size > 0) this.scheduleRetry();
         else this.retries = 0;
       };
       const url = frameUrl(this.options.manifest, this.set, index, this.options.baseUrl);
+      const download = new AbortController();
+      const { signal } = download;
+      this.requested.set(index, download);
       if (this.offThread) {
-        fetch(url)
+        fetch(url, { signal })
           .then((response) => (response.ok ? response.blob() : Promise.reject(new Error(`HTTP ${response.status}`))))
           .then(finish, () => finish(null));
       } else {
         const image = new Image();
+        signal.onabort = () => {
+          image.src = ""; // drops the request
+        };
         image.onload = () => finish(image);
         image.onerror = () => finish(null);
         image.decoding = "async";

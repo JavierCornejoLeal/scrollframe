@@ -67,10 +67,32 @@ Your framework may ask for newer browsers than these.
 
 - **The poster can be the LCP element.** A full-bleed poster may leave the heading as the largest contentful paint instead. The poster uses a real `<img>` with explicit dimensions. See [browser measurements](docs/web-vitals.md).
 - **Frames load late.** Nothing is fetched until the section is about one viewport away, and only the set that matches the viewport (mobile, tablet or desktop).
-- **Coarse-to-fine loading.** Every 16th frame is loaded first, then the gaps are filled in, so scrubbing works before everything is downloaded.
+- **Coarse-to-fine loading.** The first frames requested are spread over the whole sequence, then the gaps are filled in, so scrubbing works before everything is downloaded. How much is downloaded before anyone scrolls depends on the length:
+
+  | Frames | Before scrolling | Once the visitor scrolls |
+  | --- | --- | --- |
+  | Up to 60 | All of them | |
+  | 61–300 | 1 in 4 and, after 2.5 seconds, 1 in 2 | The rest |
+  | Over 300 | About 60, spread evenly, and those near the current position | Those near the current position |
+
+  The [core README](packages/core/README.md#downloads) has the details.
 - **Recovers from flaky networks.** Frames that fail are retried after 1s, 2s and 4s, and again when the browser comes back online; only missing frames are re-requested.
 - **No layout work while scrolling.** Frames are painted on a `<canvas>` inside `requestAnimationFrame`; scroll listeners are passive.
 - **Respects the user.** With `prefers-reduced-motion` or Save-Data, only the poster is shown.
+
+## When PageSpeed shows no performance score
+
+If the first screen contains only a full-screen sequence, Chrome may treat the poster as a background. With no other visible content to measure, Lighthouse can report `NO_LCP` instead of a performance score.
+
+Give visitors a heading that explains the scene. In this example, the heading is visible from the start because it has no `sf-from`. It stays through the first quarter of the sequence:
+
+```html
+<scroll-sequence src="/sequence/manifest.json" alt="Barista pouring latte art">
+  <h1 sf-to="25%">How to pour a latte heart</h1>
+</scroll-sequence>
+```
+
+Run [PageSpeed Insights](https://pagespeed.web.dev/) again and check which element it reports for Largest Contentful Paint (LCP). A visible heading gives Chrome a candidate, not a guaranteed score.
 
 ## SEO and accessibility
 
