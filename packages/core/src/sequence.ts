@@ -14,7 +14,7 @@ export interface ScrollSequenceOptions {
   concurrency?: number;
   /**
    * Milliseconds the sequence takes to catch up with the scroll (easing); 0 follows it exactly. Default:
-   * 80, shortened down to 20 as the sequence falls behind a fast scroll or a long jump.
+   * 80, shortened down to 32 as the sequence falls behind a fast scroll or a long jump.
    */
   smoothing?: number;
   /** Stretch the container across the page, whatever the width of the element it is in; `false` leaves its width alone. Default true. */
@@ -287,7 +287,7 @@ export class ScrollSequence {
     this.offThread = decodesOffThread(frameUrl(options.manifest, this.set, 0, options.baseUrl));
   }
 
-  /** Starts observing. Returns `this` for chaining. Idempotent; no-op under reduced motion / Save-Data. */
+  /** Starts observing. Returns `this` for chaining. Idempotent. No frames under reduced motion / Save-Data. */
   start(): this {
     if (this.observer || this.destroyed) return this;
     // Also with only the poster (reduced motion, Save-Data).

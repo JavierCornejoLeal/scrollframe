@@ -11,6 +11,6 @@ The `<scroll-sequence>` custom element: scroll storytelling for any framework (A
 </scroll-sequence>
 ```
 
-[Which browsers it works in](https://github.com/JavierCornejoLeal/scrollframe#what-it-works-with).
+[Every attribute and event](https://github.com/JavierCornejoLeal/scrollframe/blob/main/docs/reference.md#html-scroll-sequence). [Which browsers it works in](https://github.com/JavierCornejoLeal/scrollframe#what-it-works-with).
 
 See the [scrollframe documentation](https://github.com/JavierCornejoLeal/scrollframe#any-framework-or-plain-html-scroll-sequence).

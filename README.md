@@ -45,6 +45,8 @@ export default function Home() {
 | [`@scrollframe/react`](packages/react) | `<ScrollSequence>` component for React and Next.js |
 | [`@scrollframe/element`](packages/element) | `<scroll-sequence>` custom element for any framework (Angular, Vue, Svelte, Astro) or plain HTML |
 
+Every option, attribute, event and exit code is in the [reference](docs/reference.md).
+
 ## What it works with
 
 | | Versions | How it is known |
@@ -115,7 +117,7 @@ Give any element inside the sequence the stretch of the scroll where it should b
 <p sf-from="70%">Now it's ready.</p>
 ```
 
-- `sf-from` and `sf-to` take a percentage (`"30%"`) or a number from 0 to 1 (`".3"`). Leave one out to start at the beginning or stay until the end.
+- `sf-from` and `sf-to` take a percentage with its sign (`"30%"`) or a number from 0 to 1 (`".3"`). Leave one out to start at the beginning or stay until the end.
 - By default a text comes up with the page, stops in its place and leaves through the top. For the whole way from bottom to top, give it a stretch of about one and a half screens; in a shorter one it fades in nearer to its place. One that ends at `50%` never overlaps one that starts there.
 - You decide where they go and how they look. Place them with `top` (such as `top: 70svh`) and margins or padding, and give several the same `top` to put them in the same spot. Leave their `position` alone: with `absolute` they scroll away with the page and are never seen.
 - Hidden texts take no clicks and stay available to screen readers. A hidden text with a link or button shows itself when that control gets keyboard focus.
@@ -141,15 +143,15 @@ Add `sf-effect` to change how a text comes and goes. Put it on the sequence to c
 | `words` | appears word by word |
 | `reveal` | comes out from behind an invisible line |
 
-Effects are inline styles (`opacity`, `translate`, `scale`, `filter`, `clip-path` and `mask`) that go away once the text is in place. They add to your own CSS, including the one that centres a text, and never change your HTML. Inline elements such as `<span>` cannot move: give them `display: inline-block`.
+Effects are inline styles (`opacity`, `translate`, `scale`, `filter`, `clip-path` and `mask`). Once the text is in place only its `opacity` stays, so fade a text of your own from an element inside it. They add to the rest of your CSS, including the one that centres a text, and never change your HTML. Inline elements such as `<span>` cannot move: give them `display: inline-block`.
 
 ### Your own animations
 
-The current progress (0 to 1) is exposed as the CSS variable `--sf-progress` on the section, so overlays can animate without React re-renders:
+The current progress (0 to 1) is exposed as the CSS variable `--sf-progress` on the section, so overlays can animate without React re-renders. With reduced motion or Save-Data it is not set, so give it a default:
 
 ```css
 .headline {
-  opacity: clamp(0, calc(1 - var(--sf-progress) * 4), 1);
+  opacity: clamp(0, calc(1 - var(--sf-progress, 0) * 4), 1);
 }
 ```
 
@@ -201,34 +203,7 @@ It is careful with your project:
 
 ## CLI options
 
-```
-scrollframe <video> [options]
-scrollframe edit <video> [options]   Choose the crops on the video, in a page on your computer
-
-      --mobile <video>    Another video for phones, used whole (default: a crop of <video>)
-      --tablet <video>    The same for tablets
-      --focus <x>         Point of the video's width to centre those crops on: 0%-100%, left,
-                          center or right; two values are phone,tablet (default: 50%).
-                          A range such as 26%-74% moves them while scrolling
-      --zoom-out <0-30%>  Show more of the video's width in those crops, continuing the picture
-                          above or below. Never more than looks right in this video
-  -o, --out <dir>         Output folder (default: public/sequence)
-  -b, --base-url <url>    Public URL of the output folder (default: derived from --out)
-  -f, --frames <n>        Frames, 2-20000, capped at the video's own (default: 15/s, at least 120)
-  -q, --quality <0-100>   WebP quality (default: 82-84, or 80 with --widths)
-  -w, --widths <m,t,d>    Three uncropped widths (default: up to 2560, portrait crops for phones)
-      --lossless          Lossless WebP (much heavier, hurts LCP; not recommended)
-      --ffmpeg <path>     ffmpeg binary (default: FFMPEG_PATH, bundled ffmpeg-static, then PATH)
-      --force             Replace the sequence in the output folder. Files that are not
-                          Scrollframe's are never replaced
-  -y, --yes               Do not ask about the project: only frames, or set up with --framework,
-                          -o and --base-url
-      --no-light-sets     Do not add the lighter sets (0.6 of each size) that the player
-                          uses only on a slow connection (Chrome/Android report it)
-      --framework <name>  next, react, angular, vue or html (instead of the suggestion)
-      --name <Name>       Component name (default: from the video, e.g. HeroSequence)
-      --no-install        Do not install the scrollframe package
-```
+`npx @scrollframe/cli --help` lists them all. The [reference](docs/reference.md#command-line) has every value, default and [exit code](docs/reference.md#exit-codes).
 
 By default the CLI follows the video:
 
@@ -322,17 +297,19 @@ Or install ffmpeg on your system, or pass `--ffmpeg <path>` / set `FFMPEG_PATH`.
 
 ## Component props
 
-| Prop | Default | Description |
-| --- | --- | --- |
-| `manifest` | required | Contents of the generated `manifest.json` |
-| `alt` | required | Poster alt text: describe the scene |
-| `scrollLength` | the manifest's, or `"300vh"` | Scroll distance; longer is slower |
-| `fullWidth` | `true` | Span the page whatever the width of the parent; `false` follows the parent |
-| `priority` | `true` | Eager, high-priority poster. Set `false` below the fold |
-| `baseUrl` | manifest | Serve frames from a CDN |
-| `onProgress` | — | `(progress, frameIndex) => void` |
-| `className`, `style`, `overlayClassName` | — | Styling hooks |
-| `sf-effect` | `"scroll"` | How the [texts that come and go](#texts-that-come-and-go) do it |
+`manifest` and `alt` are required. The ones you may need next:
+
+```tsx
+<ScrollSequence
+  manifest={manifest}
+  alt="Barista pouring latte art"
+  scrollLength="500vh" // longer is slower
+  priority={false} // for a sequence further down the page
+  onProgress={(progress, frame) => console.log(progress, frame)}
+>
+```
+
+[Every prop](docs/reference.md#react-scrollsequence).
 
 ## Any framework or plain HTML: `<scroll-sequence>`
 
@@ -423,20 +400,9 @@ import manifest from "../public/sequence/manifest.json";
 
 ### Attributes, property and events
 
-| Name | Description |
-| --- | --- |
-| `src` | URL of `manifest.json`. Ignored when the `manifest` property is set. |
-| `manifest` (property) | The manifest object, e.g. an imported `manifest.json`. |
-| `alt` | Describes the scene: the poster's alt text, the image search engines index. |
-| `scroll-length` | Scroll distance of the section (default: the manifest's, or `300vh`). Longer = slower playback. |
-| `full-width` | `false` follows the width of the parent. By default the element spans the page. |
-| `base-url` | Overrides the manifest `baseUrl` (e.g. a CDN). |
-| `priority="false"` | For a sequence below the fold: the poster loads lazily. |
-| `sf-from`, `sf-to` (on children) | Show that child only in that stretch of the scroll. See [Texts that come and go](#texts-that-come-and-go). |
-| `sf-effect` (here or on children) | How those texts come and go: `scroll` (default), `rise`, `fade`, `slide`, `zoom`, `blur`, `words` or `reveal`. |
-| `sf-progress` event | `detail: { progress, frame }` while scrolling. `--sf-progress` is also set for CSS. |
-| `sf-ready` event | The first frame is painted on the canvas. |
-| `sf-error` event | `detail: { error }`: the manifest could not be loaded or is invalid. |
+`src` (or the `manifest` property) and `alt` are what it needs. `scroll-length="500vh"` makes it slower, `priority="false"` is for a sequence further down the page, and the events `sf-ready`, `sf-progress` and `sf-error` tell you what it is doing.
+
+[Every attribute, property and event](docs/reference.md#html-scroll-sequence).
 
 ## Development
 

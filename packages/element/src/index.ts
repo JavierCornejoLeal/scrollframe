@@ -10,11 +10,11 @@ export const DEFAULT_TAG_NAME = "scroll-sequence";
 export interface ScrollSequenceProgressDetail {
   /** 0 to 1 across the scroll length. */
   progress: number;
-  /** Index of the frame on screen. */
+  /** Index of the frame for that progress. Until it is downloaded, the nearest one is on screen. */
   frame: number;
 }
 
-/** `detail` of the `sf-error` event: the manifest could not be loaded or is invalid. */
+/** `detail` of the `sf-error` event: the sequence could not be shown, for example because its manifest is invalid. */
 export interface ScrollSequenceErrorDetail {
   error: Error;
 }
