@@ -1,5 +1,15 @@
 # @scrollframe/core
 
+## 0.12.1
+
+### Patch Changes
+
+- 32cf61b: Without connection, a sequence no longer asks for every frame over and over: after a few failures in a row it only asks for the one to show, until the next retry. When the connection is back, the frame at the current scroll position is downloaded first.
+
+  Leaving the page of a sequence in a single-page app cancels the downloads in progress, which used to go on to the end. So does a resize that changes the frame set, such as turning a phone. In Safari, which cannot cancel an image, they still finish.
+
+- 833805f: A sequence no longer starts frame downloads while its tab is hidden. Downloads already in progress finish, and when the tab is shown again, downloads resume from the current scroll position without requesting any frame twice. If the frame at that position is missing, it is requested first, so the sequence shows the frame the scroll reached while the tab was hidden.
+
 ## 0.12.0
 
 ### Minor Changes

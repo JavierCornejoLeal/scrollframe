@@ -1,5 +1,13 @@
 # @scrollframe/react
 
+## 0.12.1
+
+### Patch Changes
+
+- Updated dependencies [32cf61b]
+- Updated dependencies [833805f]
+  - @scrollframe/core@0.12.1
+
 ## 0.12.0
 
 ### Minor Changes
