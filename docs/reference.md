@@ -126,7 +126,7 @@ Importing the package registers `<scroll-sequence>`. It also exports the class, 
 | `className`, `style` | For the section. Its `height`, `width` and `position` make the sequence work: leave them | |
 | `overlayClassName` | `string`. For the box that holds `children` | |
 
-Other props, such as `id`, are not passed on: to link to the section, put it inside an element with that `id`.
+Any other attribute goes on the section: `id`, to link to it, `aria-label`, `data-…` and so on. `ref` does not.
 
 The package also exports the types `ScrollSequenceProps` and `SequenceManifest`. The component works on the server, and is already marked `"use client"`.
 
@@ -136,11 +136,11 @@ They go on any element inside `<scroll-sequence>` or `<ScrollSequence>`, at any 
 
 | Attribute | Value | Default | If it is wrong |
 | --- | --- | --- | --- |
-| `sf-from` | Where it appears: a percentage with its sign (`30%`), or a number from 0 to 1 (`0.3`) | `0`: there from the start | As if it were not there |
+| `sf-from` | Where it appears: a percentage (`30%`), or a number from 0 to 1 (`0.3`) | `0`: there from the start | As if it were not there |
 | `sf-to` | Where it leaves, the same way | `1`: stays until the end | As if it were not there |
 | `sf-effect` | `scroll`, `rise`, `fade`, `slide`, `zoom`, `blur`, `words` or `reveal`. Also on the sequence, for all its texts | `scroll` | `scroll` |
 
-- **Do not forget the `%`.** A number over 1 counts as `1`, the end: with `sf-from="30"` the text is never seen, and with `sf-to="30"` it never leaves.
+- A number over 1 is a percentage without its sign: `30` is `30%`. `1` is the end, not `1%`.
 - If `sf-from` is not before `sf-to`, the text is never seen.
 
 ## Styling
@@ -162,7 +162,7 @@ The command writes it. `blockOverscroll` and `scrollLength` are made to be edite
 | `frameCount` | How many frames each set has |
 | `baseUrl` | Folder that holds the sets |
 | `pattern` | Name of each frame, with `{index}` where the number goes: `frame-{index}.webp` |
-| `padding` | Digits of that number: `4` gives `frame-0007.webp` |
+| `padding` | Digits of that number, a whole number: `4` gives `frame-0007.webp` |
 | `poster` | Name of the still image of each set: `poster.webp` |
 | `scrollLength` | Optional. Scroll distance: a number with `vh`, `svh`, `lvh`, `dvh`, `px` or `rem`. `300vh` without it |
 | `blockOverscroll` | Optional. `true` [stops the page bounce](../README.md#block-the-page-bounce). `false` without it |

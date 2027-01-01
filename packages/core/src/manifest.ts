@@ -53,7 +53,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 const CSS_LENGTH = /^\d+(?:\.\d+)?(?:vh|svh|lvh|dvh|px|rem)$/;
 
 function isPositiveInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value > 0;
+  return Number.isInteger(value) && (value as number) > 0;
 }
 
 /** Validates unknown JSON and returns a typed manifest with sets sorted by viewport. */
@@ -65,7 +65,8 @@ export function parseManifest(input: unknown): SequenceManifest {
   if (typeof input.pattern !== "string" || !input.pattern.includes("{index}")) {
     throw new ManifestError("`pattern` must be a string containing `{index}`.");
   }
-  if (typeof input.padding !== "number" || input.padding < 0) throw new ManifestError("`padding` must be >= 0.");
+  const padding = input.padding as number;
+  if (!Number.isInteger(padding) || padding < 0) throw new ManifestError("`padding` must be 0 or a positive integer.");
   if (typeof input.poster !== "string") throw new ManifestError("`poster` must be a string.");
   if (!Array.isArray(input.sets) || input.sets.length === 0) throw new ManifestError("`sets` must be a non-empty array.");
 
@@ -124,7 +125,7 @@ export function parseManifest(input: unknown): SequenceManifest {
     frameCount: input.frameCount,
     baseUrl: input.baseUrl,
     pattern: input.pattern,
-    padding: input.padding,
+    padding,
     poster: input.poster,
     sets: sortSets(sets),
     ...(scrollLength === undefined ? {} : { scrollLength }),

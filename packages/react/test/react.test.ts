@@ -100,6 +100,23 @@ describe("ScrollSequence (SSR)", () => {
     expect(html.indexOf(captionStyle)).toBeLessThan(html.indexOf("Later"));
   });
 
+  it("puts any other attribute on the section, without letting it change what the sequence needs", () => {
+    const html = render({ id: "start", "aria-label": "Coffee", role: "region", "data-test": "hero", className: "mine" } as never);
+    const section = /<section[^>]*>/.exec(html)![0];
+    for (const attribute of ['id="start"', 'aria-label="Coffee"', 'role="region"', 'data-test="hero"', 'class="mine"']) {
+      expect(section).toContain(attribute);
+    }
+    expect(html.match(/id="start"/g)).toHaveLength(1);
+    expect(section).toContain("height:300vh");
+    expect(section).not.toMatch(/manifest|priority|scrollLength|overlay/i);
+  });
+
+  it("keeps its own props, and the undefined ones, out of the section", () => {
+    const own = render({ scrollLength: "500vh", fullWidth: false, baseUrl: "/cdn", priority: false, overlayClassName: "ov", onProgress: () => {} });
+    expect(/<section[^>]*>/.exec(own)![0]).toBe('<section style="position:relative;height:500vh">');
+    expect(render({ "sf-effect": undefined, style: undefined, className: undefined, id: undefined })).toBe(render());
+  });
+
   it("puts sf-effect on the section, where its texts look for it", () => {
     expect(render({ "sf-effect": "words" })).toMatch(/^<section sf-effect="words"/);
     expect(render()).not.toContain("sf-effect");
