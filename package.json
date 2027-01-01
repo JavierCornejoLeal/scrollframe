@@ -15,6 +15,7 @@
     "size": "node scripts/check-size.mjs",
     "typecheck": "pnpm build && pnpm -r --if-present typecheck",
     "changeset": "changeset",
+    "version-packages": "changeset version && node scripts/cdn-version.mjs",
     "release": "pnpm build && changeset publish"
   },
   "devDependencies": {
