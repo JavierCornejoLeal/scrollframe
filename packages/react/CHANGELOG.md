@@ -1,5 +1,18 @@
 # @scrollframe/react
 
+## 0.13.0
+
+### Minor Changes
+
+- 6f4b1a4: `<ScrollSequence>` puts any other attribute on its section: `id`, so a link can go to it, `aria-label`, `role`, `data-…`. They used to be ignored without a word.
+
+  It also reads `sf-from="30"` as `30%`, and refuses a `manifest.json` whose `padding` is not a whole number, like the HTML element.
+
+### Patch Changes
+
+- Updated dependencies [6f4b1a4]
+  - @scrollframe/core@0.13.0
+
 ## 0.12.1
 
 ### Patch Changes
