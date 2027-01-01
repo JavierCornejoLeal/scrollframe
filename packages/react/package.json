@@ -1,6 +1,6 @@
 {
   "name": "@scrollframe/react",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "React / Next.js scroll storytelling component powered by @scrollframe/core.",
   "license": "MIT",
   "repository": {
