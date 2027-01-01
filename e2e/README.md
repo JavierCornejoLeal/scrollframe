@@ -69,7 +69,9 @@ The benchmark specs (`performance-long`, `performance-slow` in every browser, bo
 
 The list lives in `METRICS` in `e2e/scripts/benchmark-baseline.mjs`. A metric the baseline lists but the report lacks fails. An attachment or browser without an entry has no checks. **Report-only** are times (`*Ms`, `rafMs`, `offTarget.longestMs`), `framesOnTarget` and easing figures: they varied 2–10× between green CI runs.
 
-Limits come from CI history, not by hand: `floor = min(floor(min × 0.85), min − 2)` and `ceiling = max(ceil(max × 1.15), max + 2)` over the observed samples. The margin is 15 % of the observed extreme but never less than 2, so a small metric that never varied in CI does not fail on its first step outside the range (Chromium's slow reverse `framesAway.p95`, observed 4–6, has ceiling 8, not 7). Each entry keeps the observed range, the sample count and the run ids. Twelve green runs set Chromium's slow forward sweep floor at 88 distinct frames (observed 104–127). That catches a return to published 0.5.4 (72–75) in Chromium and Firefox, but not in WebKit, whose own range is wider (41–85).
+Limits come from CI history, not by hand: `floor = min(floor(min × 0.85), min − 2)` and `ceiling = max(ceil(max × 1.15), max + 2)` over the observed samples. The margin is 15 % of the observed extreme but never less than 2, so a small metric that never varied in CI does not fail on its first step outside the range (a `framesAway.p95` observed 4–6 gets ceiling 8, not 7). Each entry keeps the observed range, the sample count and the run ids. 59 runs (2026-12-24 to 2027-01-01) set Chromium's slow forward sweep floor at 78 distinct frames (observed 92–127). That catches a return to published 0.5.4 (72–76) in Chromium and Firefox, but not in WebKit, whose own range is wider (37–99).
+
+The first limits came from twelve runs, which had met no slow GitHub machine: 5 of the next 59 runs failed at the first attempt with nothing wrong in the code.
 
 Known limits, kept on purpose:
 
@@ -99,7 +101,7 @@ node e2e/scripts/benchmark-baseline.mjs results
 git diff e2e/fixture/benchmark-baseline.json
 ```
 
-Take ten or more runs: limits only widen with the range they see. The generator skips, and counts in its last line, retry attempts (`retry` above 0 or a `-retryN` file), report-only results, results whose own checks failed, and reports of a core served through `SCROLLFRAME_CORE_FILE`. Files without `mode` or `checks` (reports taken from the HTML report) count as first attempts. A metric that some samples lack takes its limit from the samples that have it (its own `n`), with a warning; a metric that every sample of an entry lacks is an error: the generator exits 1 and writes nothing. Regenerate deliberately, after a change that moves a metric on purpose, never to turn a failing PR green. Unit tests: `node --test e2e/scripts/benchmark-baseline.test.mjs` (CI `quality` job).
+Take fifty or more runs: limits only widen with the range they see, and about one run in twelve gets a slow machine. Then run the negative control below: if 0.5.4 passes, the limits are too wide to be of use. The generator skips, and counts in its last line, retry attempts (`retry` above 0 or a `-retryN` file), report-only results, results whose own checks failed, and reports of a core served through `SCROLLFRAME_CORE_FILE`. Files without `mode` or `checks` (reports taken from the HTML report) count as first attempts. A metric that some samples lack takes its limit from the samples that have it (its own `n`), with a warning; a metric that every sample of an entry lacks is an error: the generator exits 1 and writes nothing. Regenerate deliberately, after a change that moves a metric on purpose, never to turn a failing PR green. Unit tests: `node --test e2e/scripts/benchmark-baseline.test.mjs` (CI `quality` job).
 
 ### Negative control
 
