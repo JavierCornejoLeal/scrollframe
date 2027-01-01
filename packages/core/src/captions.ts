@@ -9,11 +9,11 @@ interface Caption {
   rest?: Rest;
 }
 
-/** "20%" or a 0-1 number like `progress`; anything else is `fallback`. */
+/** "20%", or a 0-1 number like `progress`. Over 1, as in "20", the % was left out. Anything else is `fallback`. */
 function edge(value: string | null, fallback: number): number {
-  const [, number, percent] = /^\s*([+-]?[\d.]+)\s*(%?)\s*$/.exec(value ?? "") ?? [];
-  const share = Number(number) / (percent ? 100 : 1);
-  return Number.isNaN(share) ? fallback : clamp(share);
+  const [, digits, percent] = /^\s*([+-]?[\d.]+)\s*(%?)\s*$/.exec(value ?? "") ?? [];
+  const number = Number(digits);
+  return Number.isNaN(number) ? fallback : clamp(number / (percent || number > 1 ? 100 : 1));
 }
 
 /** Where each word is, in reading order; one split by markup ("<b>W</b>ord") is still one word. */

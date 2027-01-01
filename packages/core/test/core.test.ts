@@ -257,3 +257,24 @@ describe("isSlowConnection", () => {
     expect(isSlowConnection({})).toBe(false);
   });
 });
+
+describe("padding", () => {
+  const withPadding = (padding: unknown) => () =>
+    parseManifest({
+      version: 1,
+      frameCount: 2,
+      baseUrl: "/s",
+      pattern: "f-{index}.webp",
+      padding,
+      poster: "p.webp",
+      sets: [{ name: "a", dir: "a", width: 10, height: 10, maxViewportWidth: null }],
+    });
+
+  it.each([2.5, -1, Number.NaN, Number.POSITIVE_INFINITY, "4"])("rejects %s, which is not a number of digits", (padding) => {
+    expect(withPadding(padding)).toThrow("`padding` must be 0 or a positive integer.");
+  });
+
+  it.each([0, 4])("takes %s", (padding) => {
+    expect(withPadding(padding)().padding).toBe(padding);
+  });
+});

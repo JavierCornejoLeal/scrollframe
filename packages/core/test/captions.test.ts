@@ -84,6 +84,25 @@ describe("trackCaptions ranges", () => {
     expect(opacities(el, [0.2, 0.3, 0.5, 0.7, 0.8])).toEqual([0, 0.875, 1, 0.5, 0]);
   });
 
+  it("reads a number over 1 as a percentage, and one from 0 to 1 as before", () => {
+    const at = [0, 0.29, 0.35, 0.45, 0.6, 1];
+    const reads = (from: string, to: string) => opacities(fading(from, to), at);
+    track();
+    const expected = reads("30%", "60%");
+    expect(expected.map(Math.ceil)).toEqual([0, 0, 1, 1, 0, 0]);
+    expect(reads("30", "60")).toEqual(expected);
+    expect(reads("0.3", "0.6")).toEqual(expected);
+    expect(opacities(fading("30", "1"), at)).toEqual(opacities(fading("30%", "100%"), at));
+    expect(opacities(fading("1"), at)).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+
+  it.each([["1.5", "1.5%"], ["+30", "30%"], [" 30 ", "30%"], ["150", "100%"], ["1.0", "100%"]])("reads %s as %s", (value, same) => {
+    const at = [0, 0.01, 0.02, 0.29, 0.35, 0.6, 1];
+    track();
+    expect(opacities(fading(value), at)).toEqual(opacities(fading(same), at));
+    expect(opacities(fading(undefined, value), at)).toEqual(opacities(fading(undefined, same), at));
+  });
+
   it("runs from the start or to the end when an edge is missing, without a fade there", () => {
     const until = fading(undefined, "50%");
     const since = fading("50%");
