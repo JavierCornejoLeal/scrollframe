@@ -13,6 +13,13 @@ const members = (source: string) => [...source.matchAll(/^ {2}(?:"([\w-]+)"|(\w+
 
 /** docs/reference.md is what a version promises to keep: nothing public is left out of it. */
 describe("docs/reference.md", () => {
+  it.each(["README.md", "docs/reference.md", "packages/element/README.md"])("%s loads from the CDN the version it explains", (file) => {
+    const [major, minor] = JSON.parse(read("packages/element/package.json")).version.split(".");
+    const versions = read(file).match(/element@[\w.]+/g) ?? [];
+    expect(versions.length).toBeGreaterThanOrEqual(2);
+    expect([...new Set(versions)]).toEqual([`element@${major}.${minor}`]);
+  });
+
   it("has every option of the command", () => {
     const flags = [...new Set(HELP.match(/--[a-z][a-z-]+/g))];
     expect(flags.length).toBeGreaterThan(15);
