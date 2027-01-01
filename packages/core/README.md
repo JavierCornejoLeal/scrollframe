@@ -16,7 +16,7 @@ sequence.destroy();
 
 ## What it exports
 
-- `ScrollSequence`: the engine. Its options are the type `ScrollSequenceOptions`.
+- `ScrollSequence`: the engine. Its options are the type `ScrollSequenceOptions`: [all of them](https://github.com/JavierCornejoLeal/scrollframe/blob/main/docs/reference.md#the-engine-scrollframecore).
 - `parseManifest`: checks a `manifest.json` and returns it as a `SequenceManifest`, whose sets are `FrameSet` and `LightSet`. If something is wrong it throws a `ManifestError`.
 - `renderStageMarkup`: the poster as HTML, for a page rendered on the server. Its options are the type `PosterMarkupOptions`.
 

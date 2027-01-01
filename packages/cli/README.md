@@ -78,4 +78,4 @@ Besides one frame set per screen type, it writes a lighter set for each (`mobile
 
 ## More
 
-See the [scrollframe documentation](https://github.com/JavierCornejoLeal/scrollframe#readme).
+[Every option and exit code](https://github.com/JavierCornejoLeal/scrollframe/blob/main/docs/reference.md#command-line). See the [scrollframe documentation](https://github.com/JavierCornejoLeal/scrollframe#readme).
