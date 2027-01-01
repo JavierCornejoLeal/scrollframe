@@ -1,5 +1,13 @@
 # @scrollframe/core
 
+## 0.13.0
+
+### Minor Changes
+
+- 6f4b1a4: `sf-from="30"` is now `30%`. Without the sign it used to count as the end of the scroll, so the text was never seen. `1` is still the end, and numbers from 0 to 1 are as before.
+
+  A `manifest.json` whose `padding` is not a whole number is now an error. The command never writes one.
+
 ## 0.12.1
 
 ### Patch Changes
