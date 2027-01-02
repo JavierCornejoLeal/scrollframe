@@ -70,8 +70,8 @@ Ctrl+C while it generates removes what was half done. In a script, check for `0`
 
 | File of `@scrollframe/element` | How to load it |
 | --- | --- |
-| The element | `import "@scrollframe/element"`, or `https://cdn.jsdelivr.net/npm/@scrollframe/element@0.13` |
-| Its stylesheet, in `<head>` | `import "@scrollframe/element/style.css"`, or `…/element@0.13/dist/scroll-sequence.css` |
+| The element | `import "@scrollframe/element"`, or `https://cdn.jsdelivr.net/npm/@scrollframe/element@0.14` |
+| Its stylesheet, in `<head>` | `import "@scrollframe/element/style.css"`, or `…/element@0.14/dist/scroll-sequence.css` |
 
 ### Attributes
 
