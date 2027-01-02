@@ -37,7 +37,8 @@ npx @scrollframe/cli edit <video> [options]
 | `--focus` | `0%` to `100%`, `left`, `center` or `right`; a range such as `26%-74%`; or two of them, `phone,tablet` | `50%` | ✓ |
 | `--zoom-out` | `0%` to `30%`, or two, `phone,tablet`. Lowered if it would not look right | `0%` | ✓ |
 | `--mobile`, `--tablet` | Another video for that screen, used whole | A crop of `<video>` | |
-| `-w`, `--widths` | Three widths from smallest to largest, 16 to 7680, such as `720,1280,1920`. Not cropped. Not with the three options above | Sizes up to 2560 px wide, cropped for portrait screens | |
+| `--4k` | No value. Adds full frames of up to 3840 px wide for the screens with pixels for them, which show them when the scroll stops, if the video is clearly wider than 2560 | Off: up to 2560 | ✓ |
+| `-w`, `--widths` | Three widths from smallest to largest, 16 to 7680, such as `720,1280,1920`. Not cropped. Not with the options above | Sizes up to 2560 px wide, cropped for portrait screens | |
 
 ### Setting up the project
 
@@ -187,14 +188,14 @@ const sequence = new ScrollSequence({ container, canvas, manifest }).start();
 | Option | Type | Default |
 | --- | --- | --- |
 | `container` | `HTMLElement`. Required. Its height is the scroll distance | |
-| `canvas` | `HTMLCanvasElement`. Required. Its `width` and `height` are set to those of the frames | |
+| `canvas` | `HTMLCanvasElement`. Required. Its `width` and `height` are set to those of the frame it shows, and change when it [stops on a sharper one](../packages/core/README.md#sharp-at-rest) | |
 | `manifest` | `SequenceManifest`. Required. Pass it through `parseManifest` first: it is not checked here | |
 | `baseUrl` | `string` | The manifest's |
 | `onProgress` | `(progress, frameIndex) => void`, each time it moves | |
 | `onReady` | `() => void`, once, when the first frame is on the canvas | |
 | `fullWidth` | `boolean`. `false` leaves the width of `container` alone | `true` |
 | `smoothing` | `number`, in milliseconds: how long it takes to catch up with the scroll. `0` follows it exactly | 80, down to 32 when it falls behind |
-| `lightSets` | `"auto"`, `"always"` or `"never"`: when to use the lighter sets | `"auto"`: on a slow connection |
+| `lightSets` | `"auto"`, `"always"` or `"never"`: when to move with the lighter sets. Once the scroll stops, the frame on screen is the full one | `"auto"`: on a slow connection |
 | `concurrency` | `number`, 1 or more: downloads at the same time | `6` |
 | `preloadMargin` | `string`, a [`rootMargin`](https://developer.mozilla.org/en-US/docs/Web/API/IntersectionObserver/rootMargin): how far from the screen it starts to download | `"100% 0px"`: one screen |
 

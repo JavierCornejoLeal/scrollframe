@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { generateSequence, resolveFfmpeg } from "../src/generate.js";
 import { HELP, parseCliArgs, type GenerateOptions } from "../src/options.js";
 import { runCli } from "../src/run.js";
+import { beforeSwap } from "./before-swap.js";
 
 const ffmpeg = resolveFfmpeg();
 const hasFfmpeg = spawnSync(ffmpeg, ["-version"]).status === 0;
@@ -281,12 +282,8 @@ describe.skipIf(!hasFfmpeg)("what is not Scrollframe's in the output", () => {
     const before = tree("restore");
     const options = parseCliArgs([tall, "-o", at("restore"), "-f", "4", "--force"]) as GenerateOptions;
     // Something more in the staging folder, which cannot take its place once the frames and the manifest have.
-    const log = (line: string) => {
-      if (!/^\s+desktop\s/.test(line)) return;
-      const staging = readdirSync(at("restore")).find((name) => name.startsWith(".scrollframe-new-"))!;
-      mkdirSync(at("restore", staging, "zz"));
-    };
-    await expect(generateSequence(options, log)).rejects.toThrow("ENOTEMPTY");
+    const stop = beforeSwap(at("restore"), (staging) => mkdirSync(join(staging, "zz")));
+    await expect(generateSequence(options).finally(stop)).rejects.toThrow("ENOTEMPTY");
     expect(tree("restore")).toEqual(before);
     expect(lstatSync(at("restore/large")).ino).toBe(inode);
   });

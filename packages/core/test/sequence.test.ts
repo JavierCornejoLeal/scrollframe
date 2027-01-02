@@ -2489,3 +2489,463 @@ describe("downloads on a constrained connection", () => {
     },
   );
 });
+
+describe("sharp at rest", () => {
+  const sets = [
+    { name: "mobile", maxViewportWidth: 767, maxAspectRatio: 0.6, width: 720, height: 1200, dir: "m" },
+    { name: "desktop", maxViewportWidth: 1920, width: 1920, height: 1080, dir: "d" },
+    { name: "large", maxViewportWidth: 2560, width: 2560, height: 1440, dir: "l" },
+    { name: "4k", maxViewportWidth: null, width: 3840, height: 2160, dir: "w" },
+  ];
+  const lightSets = [
+    { name: "mobile-light", dir: "ml", width: 433, height: 720, base: "mobile" },
+    { name: "desktop-light", dir: "dl", width: 1152, height: 648, base: "desktop" },
+  ];
+  const paired = (frameCount = 40) => parseManifest({ ...manifest, frameCount, padding: 4, sets, lightSets });
+  const url = (dir: string, index: number) => `/seq/${dir}/f-${String(index).padStart(4, "0")}.webp`;
+  const asked = (dir: string) => FakeImage.requests.filter((u) => u.startsWith(`/seq/${dir}/`));
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+  let visibility: DocumentVisibilityState;
+  let online: boolean;
+  let saveData: boolean;
+  /** The picture on the canvas and the size it was drawn at; null when setting its size emptied it. */
+  let shown: { src: string; size: number[] } | null;
+
+  beforeEach(() => {
+    visibility = "visible";
+    online = true;
+    saveData = false;
+    shown = null;
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+    vi.stubGlobal("navigator", {
+      get onLine() {
+        return online;
+      },
+      get connection() {
+        return { saveData };
+      },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    setViewport(1440);
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(document, "visibilityState");
+    vi.useRealTimers();
+  });
+
+  /** Answers every pending download except those of the sets in `hold`. */
+  async function settle(hold: string[] = [], answer: "resolve" | "reject" = "resolve") {
+    for (let i = 0; i < 2000; i++) {
+      const pending = [...FakeImage.pending].filter(([u]) => !hold.some((dir) => u.startsWith(`/seq/${dir}/`)));
+      for (const [, entry] of pending) entry[answer](new Error("failed"));
+      await flush();
+      flushFrames();
+      await flush();
+      if (!pending.length && !rafQueue.length) return;
+    }
+  }
+  function begin(extra: Partial<ScrollSequenceOptions> = {}) {
+    const result = create({ manifest: paired(), lightSets: "always", ...extra });
+    const { canvas } = result;
+    // Like a real canvas: setting its size empties it.
+    for (const side of ["width", "height"] as const) {
+      let value = canvas[side];
+      Object.defineProperty(canvas, side, {
+        get: () => value,
+        set: (next: number) => {
+          value = next;
+          shown = null;
+        },
+      });
+    }
+    drawImage.mockImplementation((image: FakeImage, _x: number, _y: number, ...size: number[]) => {
+      shown = { src: image.src, size };
+      expect(size).toEqual([canvas.width, canvas.height]);
+    });
+    result.engine.start();
+    FakeObserver.instances.at(-1)!.intersect();
+    return result;
+  }
+  function scrollTo(progress: number) {
+    rect = { top: -2000 * progress, height: 2000 + window.innerHeight };
+    window.dispatchEvent(new Event("scroll"));
+  }
+  const setVisibility = (state: DocumentVisibilityState) => {
+    visibility = state;
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const leave = () => FakeObserver.instances.at(-1)!.callback([{ isIntersecting: false }]);
+  /** Everything downloaded, stopped on frame 20, and the wide picture not asked for yet. */
+  async function stopped(extra: Partial<ScrollSequenceOptions> = {}) {
+    const result = begin(extra);
+    await settle(["d", "w"]);
+    scrollTo(0.5);
+    await settle(["d", "w"]);
+    return result;
+  }
+
+  it("150 ms after it stops, asks for the frame on screen of the full set, only that one, and shows it at its size", async () => {
+    const { canvas } = await stopped();
+    FakeImage.requests = [];
+    expect(shown).toEqual({ src: url("dl", 20), size: [1152, 648] });
+    await vi.advanceTimersByTimeAsync(149);
+    expect(FakeImage.requests).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeImage.requests).toEqual([url("d", 20)]);
+    expect(canvas).toMatchObject({ width: 1152, height: 648 });
+    await settle();
+    expect(shown).toEqual({ src: url("d", 20), size: [1920, 1080] });
+    expect(canvas).toMatchObject({ width: 1920, height: 1080 });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle();
+    expect(FakeImage.requests).toEqual([url("d", 20)]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("waits until the engine has eased to where the scroll is", async () => {
+    begin({ smoothing: 80 });
+    await settle(["d"]);
+    await vi.advanceTimersByTimeAsync(150);
+    FakeImage.requests = [];
+    scrollTo(0.5);
+    for (let i = 0; i < 5; i++) {
+      flushFrames();
+      await vi.advanceTimersByTimeAsync(200);
+    }
+    expect(rafQueue.length).toBe(1); // still easing
+    expect(asked("d")).toEqual([]);
+    await settle();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(asked("d")).toEqual([url("d", 20)]);
+  });
+
+  it("a vertical video, which needs no crops, also stops on the full frame of its light set", async () => {
+    const vertical = parseManifest({ ...manifest, padding: 4, sets: sets.slice(1), lightSets: [lightSets[1]] });
+    const { canvas } = await stopped({ manifest: vertical });
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    expect(asked("dl")).toHaveLength(40);
+    expect(asked("d")).toHaveLength(1);
+    expect([canvas.width, canvas.height]).toEqual([1920, 1080]);
+  });
+
+  it.each(["auto", "never", undefined] as const)("on a screen for a set over 2560 px wide, with lightSets %s, moves with the next one and stops on it", async (mode) => {
+    setViewport(3840, 2160);
+    const { canvas } = await stopped({ lightSets: mode });
+    expect(asked("w")).toEqual([]);
+    expect(shown).toEqual({ src: url("l", 20), size: [2560, 1440] });
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    expect(asked("w")).toEqual([url("w", 20)]);
+    expect(shown).toEqual({ src: url("w", 20), size: [3840, 2160] });
+    scrollTo(0.6);
+    flushFrames();
+    expect(shown).toEqual({ src: url("l", 23), size: [2560, 1440] });
+    expect(canvas).toMatchObject({ width: 2560, height: 1440 });
+  });
+
+  it("without a narrower full set, a set over 2560 px wide is used on its own", async () => {
+    setViewport(3840, 2160);
+    const only = parseManifest({ ...manifest, padding: 4, sets: [sets[0], sets[3]] });
+    await stopped({ manifest: only, lightSets: "never" });
+    await settle();
+    expect(asked("w")).toHaveLength(40);
+    expect(asked("m")).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ["lightSets never on other screens", 1440, { lightSets: "never" }, "d"],
+    ["a fast link on other screens", 1440, { lightSets: "auto" }, "d"],
+    ["sets picked by width, on a wide screen", 3840, { manifest: parseManifest({ ...manifest, padding: 4, sets: sets.slice(1) }) }, "w"],
+  ] as const)("with %s, nothing changes: no request or timer more", async (_, width, extra, dir) => {
+    setViewport(width, width === 3840 ? 2160 : 1000);
+    begin(extra);
+    await settle();
+    scrollTo(0.5);
+    await settle();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await settle();
+    expect(FakeImage.requests).toHaveLength(40);
+    expect(asked(dir)).toHaveLength(40);
+    expect(shown!.src).toBe(url(dir, 20));
+  });
+
+  it("before the first scroll, only when no other download is in progress", async () => {
+    begin({ manifest: paired(240) });
+    await flush();
+    await load(url("dl", 0));
+    await settle(["dl", "d"]);
+    expect(shown!.src).toBe(url("dl", 0));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked("d")).toEqual([]);
+    await settle(["d"]);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(asked("d")).toEqual([url("d", 0)]);
+    // After 2.5 s near, the other frames start: it makes room for them, and comes after.
+    FakeImage.requests = [];
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(FakeImage.cancelled).toEqual([url("d", 0)]);
+    expect(asked("dl")).toHaveLength(6);
+    await settle(["d"]);
+    FakeImage.waiting.delete(url("d", 0));
+    await vi.advanceTimersByTimeAsync(150);
+    expect(asked("d")).toEqual([url("d", 0)]);
+  });
+
+  it("once the visitor has scrolled, does not wait for the other downloads", async () => {
+    begin({ manifest: paired(240) });
+    await settle(["d"]);
+    scrollTo(0.5);
+    flushFrames();
+    await settle(["d", "dl"]);
+    expect(asked("dl").length).toBeLessThan(240);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(asked("d")).toEqual([url("d", 120)]);
+  });
+
+  it("does nothing while a neighbour stands in for the frame", async () => {
+    begin({ concurrency: 1 });
+    await load(url("dl", 0));
+    await settle(["dl", "d"]);
+    scrollTo(0.5);
+    await settle(["dl", "d"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(shown!.src).toBe(url("dl", 0));
+    expect(asked("d")).toEqual([]);
+  });
+
+  it("moving again cancels it at once and the next frame is drawn; one that arrives late is ignored", async () => {
+    const { canvas } = await stopped();
+    await vi.advanceTimersByTimeAsync(150);
+    const late = FakeImage.pending.get(url("d", 20))!;
+    scrollTo(0.6);
+    flushFrames();
+    expect(FakeImage.cancelled).toEqual([url("d", 20)]);
+    expect(shown).toEqual({ src: url("dl", 23), size: [1152, 648] });
+    late.resolve();
+    await settle(["d"]);
+    expect(shown!.src).toBe(url("dl", 23));
+    expect(canvas.width).toBe(1152);
+  });
+
+  it("a scroll the engine has not followed yet counts as moving", async () => {
+    await stopped();
+    rect.top = -1200;
+    await vi.advanceTimersByTimeAsync(150);
+    expect(asked("d")).toEqual([]);
+    rect.top = -1000;
+    scrollTo(0.5);
+    await settle(["d"]);
+    await vi.advanceTimersByTimeAsync(150);
+    rect.top = -1200;
+    await load(url("d", 20));
+    expect(shown!.src).toBe(url("dl", 20));
+  });
+
+  it("goes back to the lighter frame in the task it moves in, also within the same frame, and not before", async () => {
+    const { canvas } = await stopped();
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    const draws = drawImage.mock.calls.length;
+    window.dispatchEvent(new Event("scroll")); // the scroll is where it was
+    flushFrames();
+    expect(drawImage).toHaveBeenCalledTimes(draws);
+    expect(shown!.src).toBe(url("d", 20));
+    scrollTo(0.501);
+    flushFrames();
+    expect(drawImage).toHaveBeenCalledTimes(draws + 1);
+    expect(shown).toEqual({ src: url("dl", 20), size: [1152, 648] });
+    expect(canvas).toMatchObject({ width: 1152, height: 648 });
+  });
+
+  it("a failure is silent and is not tried again until the next stop, nor counted for the other frames", async () => {
+    await stopped();
+    FakeImage.requests = [];
+    await vi.advanceTimersByTimeAsync(150);
+    await settle([], "reject");
+    await vi.advanceTimersByTimeAsync(60_000);
+    window.dispatchEvent(new Event("scroll"));
+    setVisibility("hidden");
+    setVisibility("visible");
+    await settle();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeImage.requests).toEqual([url("d", 20)]);
+    expect(shown!.src).toBe(url("dl", 20));
+    expect(vi.getTimerCount()).toBe(0);
+    scrollTo(0.6);
+    await settle(["d"]);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(FakeImage.requests).toEqual([url("d", 20), url("d", 23)]);
+  });
+
+  it("stopped without connection, asks for it once it is back", async () => {
+    await stopped();
+    online = false;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked("d")).toEqual([]);
+    online = true;
+    window.dispatchEvent(new Event("online"));
+    await settle();
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    expect(asked("d")).toEqual([url("d", 20)]);
+    expect(shown).toEqual({ src: url("d", 20), size: [1920, 1080] });
+  });
+
+  it.each([
+    ["without connection", () => (online = false)],
+    ["under Save-Data", () => (saveData = true)],
+    ["under reduced motion", () => (reducedMotion = true)],
+  ])("asks for nothing %s", async (_, change) => {
+    await stopped();
+    change();
+    await vi.advanceTimersByTimeAsync(1000);
+    scrollTo(0.6);
+    await settle();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked("d")).toEqual([]);
+  });
+
+  it("hidden, cancels it and asks for nothing; on return, asks once more", async () => {
+    await stopped();
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked("d")).toEqual([]);
+    setVisibility("visible");
+    await settle(["d"]);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(asked("d")).toEqual([url("d", 20)]);
+    setVisibility("hidden");
+    expect(FakeImage.cancelled).toEqual([url("d", 20)]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("hidden and shown again, keeps the sharp picture and asks for nothing", async () => {
+    await stopped();
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    const requests = FakeImage.requests.length;
+    setVisibility("hidden");
+    setVisibility("visible");
+    await settle();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(shown!.src).toBe(url("d", 20));
+    expect(FakeImage.requests).toHaveLength(requests);
+  });
+
+  it.each([40, 240])("with %i frames, asks for nothing out of the preload margin, and cancels what was in progress", async (frameCount) => {
+    await stopped({ manifest: paired(frameCount) });
+    const wide = url("d", frameCount / 2);
+    leave();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked("d")).toEqual([]);
+    FakeObserver.instances.at(-1)!.intersect();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(asked("d")).toEqual([wide]);
+    leave();
+    expect(FakeImage.cancelled).toEqual([wide]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a resize cancels it; to another set, the next stop uses the pair of that one", async () => {
+    const { canvas } = await stopped();
+    await vi.advanceTimersByTimeAsync(150);
+    setViewport(500);
+    window.dispatchEvent(new Event("resize"));
+    expect(FakeImage.cancelled).toContain(url("d", 20));
+    expect(canvas).toMatchObject({ width: 433, height: 720 });
+    await settle(["m"]);
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    expect(shown).toEqual({ src: url("m", 20), size: [720, 1200] });
+  });
+
+  it("a resize that only loses the wide set goes back to the one it moves with, without downloading it again", async () => {
+    setViewport(3840, 2160);
+    const { canvas } = await stopped({ lightSets: "never" });
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    expect(canvas.width).toBe(3840);
+    const requests = FakeImage.requests.length;
+    setViewport(2560, 1440);
+    rect = { top: -1000, height: 2000 + 1440 };
+    window.dispatchEvent(new Event("resize"));
+    expect(shown).not.toBeNull();
+    await settle();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(shown).toEqual({ src: url("l", 20), size: [2560, 1440] });
+    expect(FakeImage.requests).toHaveLength(requests);
+  });
+
+  it.each([0, 150])("destroy %i ms after stopping leaves no timer and no download", async (ms) => {
+    const { engine } = await stopped();
+    await vi.advanceTimersByTimeAsync(ms);
+    FakeImage.requests = [];
+    engine.destroy();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(FakeImage.cancelled).toEqual(ms ? [url("d", 20)] : []);
+    await settle();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeImage.requests).toEqual([]);
+    expect(shown!.src).toBe(url("dl", 20));
+  });
+
+  it("the progress and ready callbacks are not called for it", async () => {
+    const onProgress = vi.fn();
+    const onReady = vi.fn();
+    const { container } = await stopped({ onProgress, onReady });
+    const calls = onProgress.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    expect(shown!.src).toBe(url("d", 20));
+    expect(onProgress).toHaveBeenCalledTimes(calls);
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(container.style.getPropertyValue(PROGRESS_CSS_VAR)).toBe("0.5000");
+  });
+
+  it("in Chromium, downloads with fetch, aborts it on moving and keeps no bitmap of it", async () => {
+    const fetched: { url: string; signal: AbortSignal }[] = [];
+    const bitmaps: { src: string; closed: boolean }[] = [];
+    vi.stubGlobal("navigator", { onLine: true, userAgentData: { brands: [{ brand: "Chromium", version: "142" }] } });
+    vi.stubGlobal("fetch", async (src: string, { signal }: { signal: AbortSignal }) => {
+      fetched.push({ url: src, signal });
+      return { ok: true, blob: async () => ({ src }) };
+    });
+    vi.stubGlobal("createImageBitmap", async ({ src }: { src: string }) => {
+      const bitmap = { src, closed: false, close() { this.closed = true; } };
+      bitmaps.push(bitmap);
+      return bitmap;
+    });
+    const spin = async () => {
+      for (let i = 0; i < 100; i++) {
+        await flush();
+        flushFrames();
+      }
+    };
+    begin();
+    await spin();
+    scrollTo(0.5);
+    await spin();
+    const wide = () => fetched.filter((f) => f.url.startsWith("/seq/d/"));
+    await vi.advanceTimersByTimeAsync(150);
+    await spin();
+    expect(wide().map((f) => f.url)).toEqual([url("d", 20)]);
+    expect(shown).toEqual({ src: url("d", 20), size: [1920, 1080] });
+    expect(bitmaps.find((b) => b.src === url("d", 20))!.closed).toBe(true);
+
+    vi.stubGlobal("fetch", (src: string, { signal }: { signal: AbortSignal }) => {
+      fetched.push({ url: src, signal });
+      return new Promise(() => {});
+    });
+    scrollTo(0.6);
+    await spin();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(wide().map((f) => f.url)).toEqual([url("d", 20), url("d", 23)]);
+    expect(wide()[1]!.signal.aborted).toBe(false);
+    scrollTo(0.7);
+    flushFrames();
+    expect(wide()[1]!.signal.aborted).toBe(true);
+  });
+});

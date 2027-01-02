@@ -6,11 +6,13 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
+// Core went from 8700 to 9200 and the element from 11800 to 12300 for the sharp picture at rest: light
+// frames while the scroll moves, and the one on screen in full quality once it stops.
 const BUDGETS = [
-  { file: "packages/core/dist/index.js", limit: 8700 },
+  { file: "packages/core/dist/index.js", limit: 9200 },
   { file: "packages/core/dist/internal.js", limit: 4800 },
   { file: "packages/react/dist/index.js", limit: 1250 },
-  { file: "packages/element/dist/index.global.js", limit: 11800 },
+  { file: "packages/element/dist/index.global.js", limit: 12300 },
 ];
 
 const root = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), ".."));

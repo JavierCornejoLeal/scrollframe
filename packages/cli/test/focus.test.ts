@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generateSequence, resolveFfmpeg } from "../src/generate.js";
 import { HELP, UsageError, cropLeft, parseCliArgs, type GenerateOptions } from "../src/options.js";
 import { runCli, type RunDeps } from "../src/run.js";
+import { withoutQuality } from "./before-swap.js";
 
 function options(argv: string[]): GenerateOptions {
   const parsed = parseCliArgs(argv);
@@ -188,7 +189,7 @@ describe.skipIf(!hasFfmpeg)("--focus: generation", () => {
   it("without it everything is as before, and 50% gives the same files", async () => {
     const before = await run("none");
     const centred = await run("half", "--focus", "50%");
-    expect(summary(before).replace(/\d+\.\d MB/g, "# MB").split("\n")).toEqual([
+    expect(withoutQuality(summary(before)).replace(/\d+\.\d MB/g, "# MB").split("\n")).toEqual([
       "Extracting 2 frames from 0.50s of video...",
       "  mobile        648x1080  # MB",
       "  tablet        864x1080  # MB",
