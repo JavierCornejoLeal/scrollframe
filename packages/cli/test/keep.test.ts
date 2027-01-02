@@ -283,8 +283,7 @@ describe.skipIf(!hasFfmpeg)("what is not Scrollframe's in the output", () => {
     const options = parseCliArgs([tall, "-o", at("restore"), "-f", "4", "--force"]) as GenerateOptions;
     // Something more in the staging folder, which cannot take its place once the frames and the manifest have.
     const stop = beforeSwap(at("restore"), (staging) => mkdirSync(join(staging, "zz")));
-    await expect(generateSequence(options)).rejects.toThrow("ENOTEMPTY");
-    stop();
+    await expect(generateSequence(options).finally(stop)).rejects.toThrow("ENOTEMPTY");
     expect(tree("restore")).toEqual(before);
     expect(lstatSync(at("restore/large")).ino).toBe(inode);
   });
