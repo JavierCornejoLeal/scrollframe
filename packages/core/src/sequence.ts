@@ -407,14 +407,13 @@ export class ScrollSequence {
     const { manifest } = this.options;
     const best = selectFrameSet(manifest, window.innerWidth, window.innerHeight, window.devicePixelRatio);
     const set = lightVariant(manifest, best, this.light);
+    if (set !== best) return [set, best];
     const full = manifest.sets.filter((s) => !s.maxAspectRatio);
-    // Sets come from the smallest to the largest screen, so the last narrower one is the next.
-    const next =
-      set !== best
-        ? set
-        : best.width > WIDE && !best.maxAspectRatio && full.filter((s) => s.width < best.width).pop();
     // Without crops, sets are picked by viewport width (--widths): one for everything.
-    return next && full.length < manifest.sets.length ? [next, best] : [set];
+    if (best.width <= WIDE || best.maxAspectRatio || full.length === manifest.sets.length) return [best];
+    // Sets come from the smallest to the largest screen, so the last narrower one is the next.
+    const next = full.filter((s) => s.width < best.width).pop();
+    return next ? [next, best] : [best];
   }
 
   private applyCanvasSize(set: FrameSet): void {

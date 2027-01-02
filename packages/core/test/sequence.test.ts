@@ -2619,6 +2619,16 @@ describe("sharp at rest", () => {
     expect(asked("d")).toEqual([url("d", 20)]);
   });
 
+  it("a vertical video, which needs no crops, also stops on the full frame of its light set", async () => {
+    const vertical = parseManifest({ ...manifest, padding: 4, sets: sets.slice(1), lightSets: [lightSets[1]] });
+    const { canvas } = await stopped({ manifest: vertical });
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    expect(asked("dl")).toHaveLength(40);
+    expect(asked("d")).toHaveLength(1);
+    expect([canvas.width, canvas.height]).toEqual([1920, 1080]);
+  });
+
   it.each(["auto", "never", undefined] as const)("on a screen for a set over 2560 px wide, with lightSets %s, moves with the next one and stops on it", async (mode) => {
     setViewport(3840, 2160);
     const { canvas } = await stopped({ lightSets: mode });
@@ -2647,7 +2657,6 @@ describe("sharp at rest", () => {
   it.each([
     ["lightSets never on other screens", 1440, { lightSets: "never" }, "d"],
     ["a fast link on other screens", 1440, { lightSets: "auto" }, "d"],
-    ["sets picked by width, in light mode", 1440, { manifest: parseManifest({ ...manifest, padding: 4, sets: sets.slice(1), lightSets: [lightSets[1]] }) }, "dl"],
     ["sets picked by width, on a wide screen", 3840, { manifest: parseManifest({ ...manifest, padding: 4, sets: sets.slice(1) }) }, "w"],
   ] as const)("with %s, nothing changes: no request or timer more", async (_, width, extra, dir) => {
     setViewport(width, width === 3840 ? 2160 : 1000);

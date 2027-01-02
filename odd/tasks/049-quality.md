@@ -23,7 +23,7 @@ Branch feat/quality from origin/main (0.13.0), for 0.14.0. Risk: item 3 (T3 chan
 - [x] T1 S1, S2, S4-S6, S8 | worker | command
 - [x] T2 | parent | measure 2-5 Mbps and 4K, see L6
 - [x] T3 S9, S10 | worker | engine, tests, docs of the engine
-- [ ] T3b S9 | parent | the same measurements again, and by eye
+- [x] T3b S9 | parent | the same measurements again, and by eye
 - [ ] T4 | parent | verification, review, PR
 
 ## Log
@@ -36,3 +36,4 @@ Branch feat/quality from origin/main (0.13.0), for 0.14.0. Risk: item 3 (T3 chan
 - L7: T3 by a worker, all in core: 414 tests in core, element and react; sharp.spec.mjs in the three browsers; canvas never empty in 7534 samples. Core 9183 of 9200 B, element 12262 of 12300. Accepted: `lightSets: "never"` still pairs 2560 with 3840; in light mode a 4K screen moves with `4k-light`; the wide picture is freed as soon as it is drawn.
 - L8: Same measurement as L6, before and after. MacBook with --4k: 50 Mbps 152 -> 218 distinct frames, 20 Mbps 61 -> 117 (the 2560 set alone: 213 and 118); decoded pixels 232 -> 181 MB. Lighter sets at 2, 3 and 4 Mbps, phone and desktop: no difference beyond noise. Wide picture after the last scroll event: 0.35-0.43 s on a local link, 1.0-1.6 s at 20 Mbps with --4k, 1.3-4.3 s at 4 Mbps.
 - L9: On an unthrottled local link, Chromium reported a slow connection by itself once (it used `4k-light`): the browser's guess can be wrong, as suspected in S1.
+- L10: Independent verification of 27b20e5: no blocker, no regression. Without a pair, 6000 random runs and 6.1 million events identical to 0.13.0; with one, 6000 more, the moving frames asked for at the same moments. Corrected from its advisories: a vertical video has light sets and no crops, so it stayed blurry at rest (test red before); two lines of the docs. Accepted: figures are left out if measuring takes over 20 s; a page scrolled past the section asks for one picture; a second Ctrl+C while measuring can leave its hidden folders.
