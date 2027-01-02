@@ -9,6 +9,7 @@ import { selectFrameSet } from "../../core/src/manifest.js";
 import { generateSequence, resolveFfmpeg } from "../src/generate.js";
 import { HELP, UsageError, parseCliArgs, planOutputSets, type GenerateOptions } from "../src/options.js";
 import { runCli } from "../src/run.js";
+import { withoutQuality } from "./before-swap.js";
 
 function options(argv: string[]): GenerateOptions {
   const parsed = parseCliArgs(argv);
@@ -170,7 +171,8 @@ describe.skipIf(!hasFfmpeg)("--mobile and --tablet: generation", () => {
     const out = at("one");
     const { code, stdout, stderr } = await cli([at("main.mp4"), "-o", out, "-b", "/one", "--ffmpeg", bin]);
     expect([code, stderr]).toEqual([0, ""]);
-    expect(calls()).toEqual([
+    // The rest measure the quality, once the frames are made.
+    expect(calls().filter((args: string[]) => args.includes(at("main.mp4")))).toEqual([
       ["-hide_banner", "-i", at("main.mp4")],
       [
         "-hide_banner", "-loglevel", "error", "-i", at("main.mp4"),
@@ -178,7 +180,7 @@ describe.skipIf(!hasFfmpeg)("--mobile and --tablet: generation", () => {
         "-frames:v", "60", "-f", "image2pipe", "-c:v", "ppm", "-pix_fmt", "rgb24", "pipe:1",
       ],
     ]);
-    expect(stdout.split("\nDone:")[0]!.replace(/\d+\.\d MB/g, "# MB")).toBe(
+    expect(withoutQuality(stdout).split("\nDone:")[0]!.replace(/\d+\.\d MB/g, "# MB")).toBe(
       [
         "Extracting 60 frames from 2.00s of video...",
         "  mobile   216x360  # MB",
@@ -240,8 +242,8 @@ describe.skipIf(!hasFfmpeg)("--mobile and --tablet: generation", () => {
     );
 
     // The summary says where each set came from, and that the scenes may not match (3.33 s against 2 s).
-    expect(stdout).toMatch(new RegExp(`mobile +180x320 .* MB {2}from ${at("phone.mp4").replace(/[\\.]/g, "\\$&")}\n`));
-    expect(stdout).toMatch(/desktop-light +384x216 .* MB {2}from .*main\.mp4\n/);
+    expect(withoutQuality(stdout)).toMatch(new RegExp(`mobile +180x320 .* MB {2}from ${at("phone.mp4").replace(/[\\.]/g, "\\$&")}\n`));
+    expect(withoutQuality(stdout)).toMatch(/desktop-light +384x216 .* MB {2}from .*main\.mp4\n/);
     expect(stdout).toContain(`The --mobile video (${at("phone.mp4")}) lasts 3.33s and the main one 2.00s: the scenes may not match.\n`);
     expect(stdout.match(/may not match/g)).toHaveLength(1);
     expect(stdout).not.toContain("Warning");

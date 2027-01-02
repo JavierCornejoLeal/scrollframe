@@ -773,7 +773,10 @@ export async function generateSequence(
   let extracting: ChildProcess | null = null;
   let comparison: Comparison | null = null;
   let comparing: ChildProcess | null = null;
-  const interruption = watchInterrupts(() => comparing ?? extracting);
+  const interruption = watchInterrupts(() => {
+    comparing?.kill(); // both can be running while it gets ready to compare
+    return extracting;
+  });
   const startedComparing = (child: ChildProcess) => {
     comparing = child;
     child.on("exit", () => (comparing = null));

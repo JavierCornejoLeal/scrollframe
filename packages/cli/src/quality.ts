@@ -127,13 +127,15 @@ export async function startComparison(
           }
           const { name, width, height } = sets.find((other) => other.name === set.base) ?? set;
           // One above the other, so that ffmpeg reads both from one place, and one pair at a time.
+          let whole = false;
           const pairs = async function* () {
             for (const frame of pictures) {
-              if (frame >= count) return; // the video gave fewer than planned
+              if (frame >= count) break; // the video gave fewer than planned
               yield await readFile(file(name, frame));
               const image = sharp(await readFile(frameFile(set, frame)));
               yield await image.resize({ width, height, fit: "fill", kernel: "cubic" }).removeAlpha().raw().toBuffer();
             }
+            whole = true;
           };
           const half = (y: string) => `crop=${width}:${height}:0:${y},format=yuv444p`;
           const filter = [
@@ -146,7 +148,8 @@ export async function startComparison(
           const raw = ["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", `${width}x${height * 2}`, "-framerate", "1", "-i", "pipe:0"];
           if (broken || stopped()) return null;
           const score = scoreIn(await ask(ffmpeg, [...raw, "-lavfi", filter, "-f", "null", "-"], limit, started, pairs()));
-          if (score === null) return null;
+          // ffmpeg also scores what it got when one of them could not be read.
+          if (score === null || !whole) return null;
           scores.set(set.name, score);
         }
         return scores;

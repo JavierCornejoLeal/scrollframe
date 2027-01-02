@@ -2780,6 +2780,20 @@ describe("sharp at rest", () => {
     expect(FakeImage.requests).toEqual([url("d", 20), url("d", 23)]);
   });
 
+  it("stopped without connection, asks for it once it is back", async () => {
+    await stopped();
+    online = false;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asked("d")).toEqual([]);
+    online = true;
+    window.dispatchEvent(new Event("online"));
+    await settle();
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    expect(asked("d")).toEqual([url("d", 20)]);
+    expect(shown).toEqual({ src: url("d", 20), size: [1920, 1080] });
+  });
+
   it.each([
     ["without connection", () => (online = false)],
     ["under Save-Data", () => (saveData = true)],

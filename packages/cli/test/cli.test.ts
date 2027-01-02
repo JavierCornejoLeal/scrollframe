@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { parseManifest } from "@scrollframe/core";
 import { generateSequence, resolveFfmpeg, ffmpegNotFoundMessage } from "../src/generate.js";
 import { UsageError, deriveBaseUrl, type GenerateOptions, parseCliArgs, parseDuration, framesFor, planAdaptiveSets, samplingFps, scrollLengthFor } from "../src/options.js";
+import { beforeSwap } from "./before-swap.js";
 
 describe("parseCliArgs", () => {
   it("applies defaults", () => {
@@ -144,17 +145,15 @@ describe.skipIf(!hasFfmpeg)("generateSequence (end to end)", () => {
     const listeners = process.listenerCount("SIGINT");
     // Stands in for the real signal: the process must not end inside the test runner.
     const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
-    // The size summary is logged once every frame is written, before the manifest and the swap.
-    const log = (line: string) => {
-      if (/^\s+mobile\s+\d+x\d+/.test(line)) process.emit("SIGINT", "SIGINT");
-    };
+    const stop = beforeSwap(out, () => process.emit("SIGINT", "SIGINT"));
     try {
       // 6 frames instead of the 4 on disk: a swap would change the manifest and the files.
-      await expect(generateSequence(options([video, "-o", out, "-f", "6", "-w", "720,1280,1920", "--force"]), log)).rejects.toThrow(
+      await expect(generateSequence(options([video, "-o", out, "-f", "6", "-w", "720,1280,1920", "--force"]))).rejects.toThrow(
         "Interrupted by SIGINT.",
       );
       expect(kill.mock.calls).toEqual([[process.pid, "SIGINT"]]);
     } finally {
+      stop();
       kill.mockRestore();
     }
     expect(readFileSync(join(out, "manifest.json"), "utf8")).toBe(manifest);
