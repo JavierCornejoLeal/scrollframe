@@ -42,7 +42,7 @@ Failed frames are retried after 1, 2 and 4 seconds, and at once when the browser
 
 `destroy()` cancels the downloads in progress, and so does a resize that changes the frame set. Safari does not let a page cancel an image, so there they finish and are discarded.
 
-This changes when images load, not their resolution or compression.
+This changes when images load, not their resolution or compression. The picture at rest is [apart](#sharp-at-rest).
 
 ## Block the page bounce
 
@@ -62,9 +62,27 @@ The engine first chooses a set from `sets` as usual, then, in light mode, uses t
 
 - `"auto"` (default): light mode when `navigator.connection` reports a slow connection: `effectiveType` is `slow-2g`, `2g` or `3g`, or `downlink` is over 0 and under 5 Mbps. Only browsers with the Network Information API (Chromium-based, such as Chrome and Chrome for Android) report it; in Safari and Firefox the full sets are always used.
 - `"always"`: always light mode.
-- `"never"`: never light mode.
+- `"never"`: never light mode. A set over 2560 px wide still waits for [the scroll to stop](#sharp-at-rest).
 
 The mode is decided once, when the engine is created. A resize to another viewport class switches to that class's light set; a later change of connection does not switch sets. Save-Data and reduced motion still show only the poster, before any of this applies.
+
+## Sharp at rest
+
+While the scroll moves, the engine can draw a lighter set than the screen deserves, and show the frame on screen in full quality once it stops. There are two such pairs:
+
+| What the screen gets | While moving | At rest |
+| --- | --- | --- |
+| A light set | The light set | Its `base` |
+| A full frame set over 2560 px wide (`--4k`), without its light set | The next narrower full frame set | The wide one |
+
+Only for manifests whose sets are picked by the pixels of the screen, those with `maxAspectRatio` in any of them. Without a pair, which includes any manifest made with `--widths`, there is no extra request.
+
+- It asks for the picture when the sequence has settled, its frame is on screen and nothing has moved for 150 ms. One picture for each stop, drawn once and freed: only the canvas keeps it. Until the visitor scrolls, it waits for the other downloads, and gives way if one starts.
+- Moving again cancels it, and the next frame is drawn as always. The canvas takes the size of each picture in the same task it is drawn, so it is never empty. Use `object-fit: cover`, as the React component and the element do: the proportions of the two sets can differ by a pixel.
+- A failure is silent, and is not tried again until the next stop.
+- Nothing is asked for while the tab is hidden, out of the preload margin, without connection, or with Save-Data or reduced motion.
+
+`onProgress` and `onReady` are not called for it.
 
 ## Smoothing
 
@@ -76,6 +94,6 @@ Without `smoothing`, the time constant is 80 ms while the sequence is a few fram
 
 The engine estimates decoded pixels at width × height × 4 bytes per frame and targets 160 MB per sequence. If `navigator.deviceMemory` reports less than 4 GB, the target scales down proportionally. Without that hint the default applies. At 1296×2160, the engine retains up to 14 frames by default or 7 with a 2 GB hint.
 
-This is not a hard RAM cap. The retention limit ranges from 6 to 24 frames, so six 3840×2160 frames alone can take about 199 MB. Up to four additional frames can be decoding, and browser caches are separate.
+This is not a hard RAM cap. The retention limit ranges from 6 to 24 frames, so six 3840×2160 frames alone can take about 199 MB. Of the sets the CLI makes, only those of `--widths` can be that large while moving. Up to four additional frames can be decoding, and browser caches are separate.
 
 At rest the window covers up to six positions starting at the current frame. As scroll speed increases, it can cover up to ten positions starting at the predicted frame. When the scroll moves farther in one refresh than the decode slots can cover, the window uses the last movement to predict the next frame. It also looks up to three frames behind for reversals, within the retention limit. While easing, the renderer avoids jumping ahead of the target and then flickering back as a closer frame decodes. The frame on screen and the frames the window asks for are never evicted, even when the nearest downloaded frame is far away, so frames are not decoded again in a loop. Changing frame set frees every decoded frame of the old set. Drawn frames are the same images, at the same quality.

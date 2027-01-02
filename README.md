@@ -78,6 +78,7 @@ Your framework may ask for newer browsers than these.
   | Over 300 | About 60, spread evenly, and those near the current position | Those near the current position |
 
   The [core README](packages/core/README.md#downloads) has the details.
+- **Sharp when it stops.** On a slow connection the lighter frames follow the scroll, and once it stops the frame on screen is shown in full quality. Very large screens do the same with the 2560 and the [`--4k`](#how-close-to-the-video) frames. It is one picture for each stop.
 - **Recovers from flaky networks.** Frames that fail are retried after 1s, 2s and 4s, and again when the browser comes back online; only missing frames are re-requested.
 - **No layout work while scrolling.** Frames are painted on a `<canvas>` inside `requestAnimationFrame`; scroll listeners are passive.
 - **Respects the user.** With `prefers-reduced-motion` or Save-Data, only the poster is shown.
@@ -210,7 +211,7 @@ By default the CLI follows the video:
 - **Frames:** 15 per second (at least 120, never more than the video has), over 40vh of scroll per second (at least 300vh). Two minutes are 1800 frames: the page downloads a coarse pass and then only what is near the scroll, and keeps about two dozen of them decoded.
 - **Sizes:** full frames at 1920 and 2560 px, and for portrait screens a 3:5 crop (phones) and a 4:5 crop (tablets) of the centre, the part `object-fit: cover` would show anyway, or of the point given with `--focus`. The page picks by the shape and pixel density of the screen.
 - **Quality:** when it ends, it says how close each size is to the video. [What the figure means](#how-close-to-the-video).
-- **Light sets:** each size also gets a lighter copy at 0.6 of its width and height (same crop and quality; none under 320 px wide), in `mobile-light/`, `tablet-light/` and so on, listed under `lightSets` in `manifest.json` with the `base` set it replaces. The player uses one instead of its base only when the browser reports a slow connection through the Network Information API (Chrome and Android); on fast connections and in Safari or Firefox nothing changes. They add to the deploy, not to what a visitor on a fast connection downloads. `--no-light-sets` leaves them out; `--widths` never makes them.
+- **Light sets:** each size also gets a lighter copy at 0.6 of its width and height (same crop and quality; none under 320 px wide), in `mobile-light/`, `tablet-light/` and so on, listed under `lightSets` in `manifest.json` with the `base` set it replaces. The player uses one instead of its base only when the browser reports a slow connection through the Network Information API (Chrome and Android); on fast connections and in Safari or Firefox nothing changes. When the scroll stops, the frame on screen is shown from the base set. They add to the deploy, not to what a visitor on a fast connection downloads. `--no-light-sets` leaves them out; `--widths` never makes them.
 - With `--widths` you get three uncropped sizes picked by viewport width instead: mobile ≤ 767px, tablet ≤ 1279px, desktop above.
 
 Frames are never upscaled beyond the source video. Expect about 4.5 MB per second of video in the deploy (two minutes of 4K: about 530 MB); a visitor downloads a fraction of it.
@@ -235,8 +236,8 @@ These are the figures of three 4K videos: a house, a beer and a burger.
 | --- | --- |
 | Compressing it, at its own size | 92 to 96 |
 | A 3024 px wide screen (MacBook) with the 2560 px size | 81 and 87 |
-| The same screen with `--4k` | 97 and 96 |
-| The lighter sets, only on a slow connection | 71 to 86 |
+| The same screen with `--4k`, once the scroll stops | 97 and 96 |
+| The lighter sets, only on a slow connection and while it moves | 71 to 86 |
 
 A higher `--quality` adds little: 92 instead of 84 is about 2 points for twice the weight. What a large screen needs is more pixels:
 
@@ -244,7 +245,7 @@ A higher `--quality` adds little: 92 instead of 84 is about 2 points for twice t
 npx @scrollframe/cli hero.mp4 --4k
 ```
 
-`--4k` adds frames of up to 3840 px wide. Only the screens with pixels for them download them, such as a MacBook or a 4K monitor, and for those each frame weighs almost twice as much. The video has to be clearly wider than 2560 px: nothing is ever enlarged.
+`--4k` adds frames of up to 3840 px wide. Only the screens with pixels for them use them, such as a MacBook or a 4K monitor: they move with the 2560 px frames, and when the scroll stops they download the frame on screen at 3840 px. On a slow connection they move with the lighter frames instead. The video has to be clearly wider than 2560 px: nothing is ever enlarged.
 
 ### One video or one per screen
 
@@ -455,10 +456,10 @@ pnpm e2e         # packs the tarballs, installs them in a throwaway app and runs
 | Gate | Limit | Where it is set |
 | --- | --- | --- |
 | Coverage (all `packages/*/src`) | lines 98%, statements 98%, branches 93%, functions 99% | `vitest.config.ts` |
-| `@scrollframe/core` `dist/index.js` | 8700 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/core` `dist/index.js` | 9200 B gzip | `scripts/check-size.mjs` |
 | `@scrollframe/core` `dist/internal.js` | 4800 B gzip | `scripts/check-size.mjs` |
 | `@scrollframe/react` `dist/index.js` | 1250 B gzip | `scripts/check-size.mjs` |
-| `@scrollframe/element` `dist/index.global.js` | 11800 B gzip | `scripts/check-size.mjs` |
+| `@scrollframe/element` `dist/index.global.js` | 12300 B gzip | `scripts/check-size.mjs` |
 
 `pnpm size` never builds, and fails when an entry is missing, empty or over budget. To check another checkout, pass its root: `node scripts/check-size.mjs <repo-root>`.
 

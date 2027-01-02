@@ -101,6 +101,11 @@ const FIRST_DECODE_COST = 20;
 const COST_WEIGHT = 0.2;
 const MAX_DECODE_COST = 200;
 
+/** A full frame set wider than this is only for the picture at rest: the next one is used while moving. */
+const WIDE = 2560;
+/** Milliseconds without moving after which the frame on screen is shown in full quality. */
+const REST_MS = 150;
+
 type Frame = HTMLImageElement | ImageBitmap;
 
 /**
@@ -119,7 +124,7 @@ function decodesOffThread(url: string): boolean {
   }
 }
 
-const release = (frame: Frame) => (frame as ImageBitmap).close?.();
+const release = (frame?: Frame) => (frame as ImageBitmap | undefined)?.close?.();
 
 /** Share of the full memory budgets this device gets: deviceMemory over 4 GB, or all of it when unknown. */
 function memoryCapacity(): number {
@@ -200,6 +205,19 @@ export class ScrollSequence {
     ScrollSequenceOptions;
   private readonly ctx: CanvasRenderingContext2D | null;
   private set: FrameSet;
+  /** The sharper set for the frame on screen once the sequence rests, when there is one. */
+  private rest: FrameSet | undefined;
+  private restTimer: ReturnType<typeof setTimeout> | undefined;
+  /** This stop's picture at rest: waiting, downloading, shown or failed. */
+  private resting: AbortController | null = null;
+  /** This stop already had its picture at rest: it is on the canvas, or it failed. */
+  private restDone = false;
+  /** The sequence is where the scroll is: it stopped easing. */
+  private settled = false;
+  /** The sequence has moved with the scroll at least once. */
+  private stirred = false;
+  /** The section is out of the preload margin. */
+  private away = false;
   /** Light sets are used, decided once at construction. */
   private readonly light: boolean;
   /** Downloaded, still compressed. */
@@ -282,8 +300,8 @@ export class ScrollSequence {
     this.light =
       mode === "always" ||
       (mode !== "never" && isSlowConnection((navigator as Navigator & { connection?: object }).connection));
-    this.set = this.pickSet();
-    this.applyCanvasSize();
+    [this.set, this.rest] = this.pickSets();
+    this.applyCanvasSize(this.set);
     this.offThread = decodesOffThread(frameUrl(options.manifest, this.set, 0, options.baseUrl));
   }
 
@@ -311,10 +329,12 @@ export class ScrollSequence {
     const adaptive = frameCount > COARSE_FRAMES && frameCount <= EAGER_FRAMES;
     this.observer = new IntersectionObserver(
       (entries) => {
+        // The latest entry is where the section is now.
+        this.away = !entries[entries.length - 1]!.isIntersecting;
+        if (this.away) this.holdRest();
         if (adaptive) {
-          // The latest entry is where the section is now.
-          this.paused = !entries[entries.length - 1]!.isIntersecting;
-          if (this.paused) return this.pause();
+          this.paused = this.away;
+          if (this.away) return this.pause();
           this.scheduleRefinement();
           if (this.near && this.failed.size > 0 && this.requested.size === 0) this.scheduleRetry();
         }
@@ -339,6 +359,7 @@ export class ScrollSequence {
     this.destroyed = true;
     this.generation++;
     this.stopRefinement();
+    this.dropRest();
     this.observer?.disconnect();
     window.removeEventListener("scroll", this.schedule);
     window.removeEventListener("resize", this.handleResize);
@@ -381,15 +402,79 @@ export class ScrollSequence {
     this.refineTimer = undefined;
   }
 
-  private pickSet(): FrameSet {
+  /** The set to move with and, if there is a sharper one to stop on, that one. */
+  private pickSets(): [FrameSet, FrameSet?] {
     const { manifest } = this.options;
-    const set = selectFrameSet(manifest, window.innerWidth, window.innerHeight, window.devicePixelRatio);
-    return lightVariant(manifest, set, this.light);
+    const best = selectFrameSet(manifest, window.innerWidth, window.innerHeight, window.devicePixelRatio);
+    const set = lightVariant(manifest, best, this.light);
+    const full = manifest.sets.filter((s) => !s.maxAspectRatio);
+    // Sets come from the smallest to the largest screen, so the last narrower one is the next.
+    const next =
+      set !== best
+        ? set
+        : best.width > WIDE && !best.maxAspectRatio && full.filter((s) => s.width < best.width).pop();
+    // Without crops, sets are picked by viewport width (--widths): one for everything.
+    return next && full.length < manifest.sets.length ? [next, best] : [set];
   }
 
-  private applyCanvasSize(): void {
-    this.options.canvas.width = this.set.width;
-    this.options.canvas.height = this.set.height;
+  private applyCanvasSize(set: FrameSet): void {
+    this.options.canvas.width = set.width;
+    this.options.canvas.height = set.height;
+  }
+
+  /** No download starts: the tab is hidden, or was and no render has read where the scroll is since. */
+  private get asleep(): boolean {
+    return this.returning || this.options.container.ownerDocument.visibilityState === "hidden";
+  }
+
+  /** Forgets this stop: no timer, no download, and the next draw goes back to the set to move with. */
+  private dropRest(): void {
+    clearTimeout(this.restTimer);
+    this.resting?.abort();
+    this.resting = null;
+    this.restDone = false;
+  }
+
+  /** Cancels the picture at rest, unless this stop already had it. */
+  private holdRest(): void {
+    if (!this.restDone) this.dropRest();
+  }
+
+  /**
+   * Once the sequence has been still for REST_MS, shows the frame on screen in full quality: one picture,
+   * drawn once and let go, so only the canvas keeps it. A failure waits for the next stop.
+   */
+  private restSoon(): void {
+    const { rest, target } = this;
+    if (!rest || this.resting || !this.settled || this.drawnIndex !== target || this.away || this.asleep) return;
+    // Until the visitor scrolls, the other frames go first.
+    if (!this.stirred && this.requested.size) return;
+    const resting = new AbortController();
+    const { signal } = resting;
+    this.resting = resting;
+    // False after a scroll not rendered yet: its render starts again.
+    const still = () => this.position === this.progress;
+    const end = (frame?: Frame): void => {
+      // Safari cannot cancel an <img>: a late one is ignored.
+      if (!signal.aborted) {
+        this.restDone = true;
+        if (frame && still()) this.paint(frame, rest);
+      }
+      release(frame);
+    };
+    this.restTimer = setTimeout(() => {
+      if (!still() || navigator.onLine === false || prefersStaticMedia()) return this.dropRest();
+      const url = frameUrl(this.options.manifest, rest, target, this.options.baseUrl);
+      (this.offThread ? fetchFrame(url, signal).then((blob) => createImageBitmap(blob)) : loadFrame(url, signal))
+        .catch(() => undefined)
+        .then(end);
+    }, REST_MS);
+  }
+
+  /** The canvas takes the size of the set only with a picture to draw: setting it empties the canvas. */
+  private paint(frame: Frame, set: FrameSet): void {
+    if (this.options.canvas.width !== set.width) this.applyCanvasSize(set);
+    this.ctx!.drawImage(frame, 0, 0, set.width, set.height);
   }
 
   private releaseFrames(): void {
@@ -422,7 +507,10 @@ export class ScrollSequence {
   };
 
   private readonly handleResize = (): void => {
-    const next = this.pickSet();
+    const [next, rest] = this.pickSets();
+    if (rest !== this.rest) this.dropRest();
+    this.holdRest();
+    this.rest = rest;
     if (next.name !== this.set.name) {
       this.generation++;
       this.releaseFrames();
@@ -431,7 +519,7 @@ export class ScrollSequence {
       this.approaching = false;
       this.retries = 0;
       this.cancelRetry();
-      this.applyCanvasSize();
+      this.applyCanvasSize(this.set);
       this.replan();
     }
     this.schedule();
@@ -439,6 +527,7 @@ export class ScrollSequence {
 
   private readonly handleVisibility = (): void => {
     this.returning = true;
+    this.holdRest();
     this.schedule();
   };
 
@@ -486,6 +575,7 @@ export class ScrollSequence {
     const { manifest, container, onProgress, smoothing } = this.options;
     const elapsed = now > this.renderedAt ? Math.min(now - this.renderedAt, 100) : 1000 / 60;
     this.renderedAt = now;
+    const before = this.position;
     if (this.position === null || (smoothing as number) <= 0) {
       this.position = scrolled; // also a page restored halfway down: nothing to ease from
     } else {
@@ -495,17 +585,22 @@ export class ScrollSequence {
       this.position += (scrolled - this.position) * (1 - Math.exp(-elapsed / tau));
       if (Math.abs(scrolled - this.position) < 0.25 / manifest.frameCount) this.position = scrolled;
     }
-    const settled = this.position === scrolled;
+    this.settled = this.position === scrolled;
+    if (this.position !== before) {
+      this.dropRest();
+      // null only the first time, which is no scroll.
+      this.stirred = before !== null;
+    }
 
     const target = frameIndexFromProgress(this.position, manifest.frameCount);
     const moved = target - this.target;
     this.moved = moved;
     if (moved) this.direction = Math.sign(moved);
-    this.velocity = settled ? 0 : this.velocity + (moved / elapsed - this.velocity) * VELOCITY_WEIGHT;
+    this.velocity = this.settled ? 0 : this.velocity + (moved / elapsed - this.velocity) * VELOCITY_WEIGHT;
     this.target = target;
     const scrollTarget = frameIndexFromProgress(scrolled, manifest.frameCount);
     this.scrollMoved = scrollTarget - this.scrollTarget;
-    this.scrollVelocity = settled
+    this.scrollVelocity = this.settled
       ? 0
       : this.scrollVelocity + (this.scrollMoved / elapsed - this.scrollVelocity) * VELOCITY_WEIGHT;
     this.scrollTarget = scrollTarget;
@@ -524,7 +619,7 @@ export class ScrollSequence {
 
     this.draw();
     this.pump();
-    if (!settled) this.schedule();
+    if (!this.settled) this.schedule();
   }
 
   private draw(): void {
@@ -543,8 +638,10 @@ export class ScrollSequence {
         distance = away;
       }
     }
-    if (index === -1 || index === this.drawnIndex || !this.ctx) return;
-    this.ctx.drawImage(this.decoded.get(index)!, 0, 0, this.set.width, this.set.height);
+    // After the picture at rest, moving draws again, also the same frame, at the size of its set.
+    const same = index === this.drawnIndex && (this.restDone || this.options.canvas.width === this.set.width);
+    if (index === -1 || same || !this.ctx) return;
+    this.paint(this.decoded.get(index)!, this.set);
     this.drawnIndex = index;
     if (!this.ready) {
       this.ready = true;
@@ -557,6 +654,7 @@ export class ScrollSequence {
     this.download();
     this.decodeWindow();
     this.trimDownloads();
+    this.restSoon();
   }
 
   /**
@@ -659,10 +757,11 @@ export class ScrollSequence {
    * from where the scroll is then.
    */
   private download(): void {
-    if (this.returning || this.options.container.ownerDocument.visibilityState === "hidden") return;
+    if (this.asleep) return;
     while (this.requested.size < this.options.concurrency) {
       const index = this.nextDownload();
       if (index === undefined) return;
+      if (!this.stirred) this.holdRest();
       const generation = this.generation;
       const startedAt = performance.now();
       const finish = (frame: HTMLImageElement | Blob | null): void => {
@@ -702,9 +801,7 @@ export class ScrollSequence {
       const { signal } = download;
       this.requested.set(index, download);
       if (this.offThread) {
-        fetch(url, { signal })
-          .then((response) => (response.ok ? response.blob() : Promise.reject(new Error(`HTTP ${response.status}`))))
-          .then(finish, () => finish(null));
+        fetchFrame(url, signal).then(finish, () => finish(null));
       } else {
         const image = new Image();
         signal.onabort = () => {
@@ -828,12 +925,21 @@ export class ScrollSequence {
   }
 }
 
+const fetchFrame = (url: string, signal: AbortSignal): Promise<Blob> =>
+  // The reason of a failure is never read.
+  fetch(url, { signal }).then((response) => (response.ok ? response.blob() : Promise.reject()));
+
 /**
  * Plain <img> and decode(), not ImageBitmap: that dropped frames in WebKit and Firefox, and needs
  * CORS when the frames are on another origin.
  */
-async function loadFrame(url: string): Promise<HTMLImageElement> {
+async function loadFrame(url: string, signal?: AbortSignal): Promise<HTMLImageElement> {
   const image = new Image();
+  if (signal) {
+    signal.onabort = () => {
+      image.src = ""; // drops the request
+    };
+  }
   image.decoding = "async";
   image.src = url;
   await image.decode();

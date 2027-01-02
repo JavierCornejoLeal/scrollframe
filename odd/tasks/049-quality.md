@@ -22,7 +22,7 @@ Branch feat/quality from origin/main (0.13.0), for 0.14.0. Risk: item 3 (T3 chan
 ## Tasks
 - [x] T1 S1, S2, S4-S6, S8 | worker | command
 - [x] T2 | parent | measure 2-5 Mbps and 4K, see L6
-- [ ] T3 S9, S10 | worker | engine, tests, docs of the engine
+- [x] T3 S9, S10 | worker | engine, tests, docs of the engine
 - [ ] T3b S9 | parent | the same measurements again, and by eye
 - [ ] T4 | parent | verification, review, PR
 
@@ -33,3 +33,6 @@ Branch feat/quality from origin/main (0.13.0), for 0.14.0. Risk: item 3 (T3 chan
 - L4: The worker stalled while the computer slept; the parent finished T1. VMAF gives 97.428 to any still picture compared with itself, so the figure is divided by that: 100 is identical. L1 becomes: compression 92-96, lighter sets 71-86, MacBook 81 and 87 with 2560, 97 and 96 with 3840.
 - L5: The whole house (235 frames) with 0.13.0 and this one without --4k: 1889 files, byte for byte the same. 79 s and 88 s; with --4k 153 s, and the folder of that size weighs 55.1 MB against 31.0 of `large`.
 - L6: Measured in Chromium 159 with the house, 5 s sweep from top to bottom after 3 s, median. Distinct frames drawn, full / light: phone 3 Mbps 19/51, 4 Mbps 28/78, 8 Mbps 75/146; desktop 3 Mbps 14/28, 4 Mbps 23/59, 8 Mbps 59/125. So lowering the limit brings stutters, which was the condition of the option chosen. MacBook 2560/3840: local 230/230, 50 Mbps 213/150, 20 Mbps 118/63; decoded pixels 162 and 232 MB at most; 13 and 28 ms to decode one.
+- L7: T3 by a worker, all in core: 414 tests in core, element and react; sharp.spec.mjs in the three browsers; canvas never empty in 7534 samples. Core 9183 of 9200 B, element 12262 of 12300. Accepted: `lightSets: "never"` still pairs 2560 with 3840; in light mode a 4K screen moves with `4k-light`; the wide picture is freed as soon as it is drawn.
+- L8: Same measurement as L6, before and after. MacBook with --4k: 50 Mbps 152 -> 218 distinct frames, 20 Mbps 61 -> 117 (the 2560 set alone: 213 and 118); decoded pixels 232 -> 181 MB. Lighter sets at 2, 3 and 4 Mbps, phone and desktop: no difference beyond noise. Wide picture after the last scroll event: 0.35-0.43 s on a local link, 1.0-1.6 s at 20 Mbps with --4k, 1.3-4.3 s at 4 Mbps.
+- L9: On an unthrottled local link, Chromium reported a slow connection by itself once (it used `4k-light`): the browser's guess can be wrong, as suspected in S1.
